@@ -11,11 +11,13 @@ use serde_json::{Value, json};
 
 use crate::CliError;
 
+mod codegen;
 mod stats;
 mod target;
 mod undo;
 mod write;
 
+pub(crate) use codegen::{CodegenLang, run_codegen};
 pub(crate) use stats::run_stats;
 use target::{resolve_target, tokens_to_pointer};
 pub(crate) use undo::{run_undo, scene_rev};

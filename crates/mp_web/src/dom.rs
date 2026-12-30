@@ -85,6 +85,25 @@ pub(crate) fn ensure_canvas(window: &Window, id: &str) -> Result<HtmlCanvasEleme
     Ok(canvas)
 }
 
+/// Clone `canvas` into a fresh untouched `<canvas>` element and swap it into the
+/// parent DOM node so a WebGL2 fallback never inherits a WebGPU-locked context.
+pub(crate) fn replace_canvas_node(
+    canvas: &HtmlCanvasElement,
+) -> Result<HtmlCanvasElement, WebError> {
+    let cloned = canvas
+        .clone_node_with_deep(false)
+        .map_err(|error| WebError::new(format!("canvas clone failed: {}", js_error(&error))))?
+        .dyn_into::<HtmlCanvasElement>()
+        .map_err(|_| WebError::new("cloned node is not a canvas"))?;
+    let parent = canvas
+        .parent_node()
+        .ok_or_else(|| WebError::new("canvas has no parent node to replace in"))?;
+    parent
+        .replace_child(&cloned, canvas)
+        .map_err(|error| WebError::new(format!("canvas swap failed: {}", js_error(&error))))?;
+    Ok(cloned)
+}
+
 /// Resize the canvas backing store from its CSS box and DPR, clamped to `max_dim`.
 ///
 /// A zero or invalid CSS box falls back to the canvas bounding rect and finally
@@ -134,11 +153,20 @@ pub(crate) fn mark_ready(canvas: &HtmlCanvasElement, backend: &str, frames: u64)
     let _ = canvas.set_attribute("data-mp-frames", &frames_text);
     if let Some(window) = web_sys::window()
         && let Some(document) = window.document()
-        && let Some(root) = document.document_element()
     {
-        let _ = root.set_attribute("data-mp-state", "ready");
-        let _ = root.set_attribute("data-mp-backend", backend);
-        let _ = root.set_attribute("data-mp-frames", &frames_text);
+        if let Some(root) = document.document_element() {
+            let _ = root.set_attribute("data-mp-state", "ready");
+            let _ = root.set_attribute("data-mp-backend", backend);
+            let _ = root.set_attribute("data-mp-frames", &frames_text);
+        }
+        hide_loading(&document);
+    }
+}
+
+/// Hide the default `#mp-loading` overlay when booting finishes or fails.
+fn hide_loading(document: &Document) {
+    if let Some(el) = document.get_element_by_id("mp-loading") {
+        let _ = el.set_attribute("hidden", "");
     }
 }
 
@@ -149,7 +177,7 @@ pub(crate) fn backend_label(
 ) -> &'static str {
     match backend {
         mp_render::wgpu::Backend::BrowserWebGpu => "webgpu",
-        mp_render::wgpu::Backend::Gl => "webgl",
+        mp_render::wgpu::Backend::Gl => "webgl2",
         _ => fallback.as_str(),
     }
 }
@@ -172,6 +200,7 @@ pub(crate) fn show_error_for(canvas_id: &str, message: &str) {
     if let Some(root) = document.document_element() {
         let _ = root.set_attribute("data-mp-state", "error");
     }
+    hide_loading(&document);
     if let Some(canvas) = document.get_element_by_id(canvas_id) {
         let _ = canvas.set_attribute("data-mp-state", "error");
     }

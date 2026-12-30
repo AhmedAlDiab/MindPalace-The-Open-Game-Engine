@@ -74,7 +74,7 @@ pub(super) fn build_frames(
 }
 
 pub(super) fn fit_rewind_json(payload: &mut Value) {
-    if serde_json::to_string(payload).is_ok_and(|s| s.len() <= MAX_REWIND_JSON_BYTES) {
+    if serde_json::to_string_pretty(payload).is_ok_and(|s| s.len() <= MAX_REWIND_JSON_BYTES) {
         return;
     }
     if let Some(frames) = payload.get_mut("frames").and_then(Value::as_array_mut) {
@@ -85,7 +85,7 @@ pub(super) fn fit_rewind_json(payload: &mut Value) {
         }
         payload["truncated"] = json!(true);
     }
-    if serde_json::to_string(payload).is_ok_and(|s| s.len() > MAX_REWIND_JSON_BYTES)
+    if serde_json::to_string_pretty(payload).is_ok_and(|s| s.len() > MAX_REWIND_JSON_BYTES)
         && let Some(frames) = payload.get_mut("frames").and_then(Value::as_array_mut)
     {
         for f in frames.iter_mut() {

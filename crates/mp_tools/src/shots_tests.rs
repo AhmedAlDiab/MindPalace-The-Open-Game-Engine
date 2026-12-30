@@ -15,11 +15,11 @@ fn resolves_presets_safe_area_and_hide_ui() {
     }"#;
     let shots = parse_shots_spec(spec, root).unwrap();
     assert_eq!(shots.len(), 2);
-    assert_eq!((shots[0].width, shots[0].height), (1080, 1920));
+    assert_eq!((shots[0].width, shots[0].height), (Some(1080), Some(1920)));
     assert_eq!(shots[0].safe_area, Some([0.0, 48.0, 0.0, 24.0]));
     assert_eq!(shots[0].out_path, root.join("store/shots/hero.png"));
     assert!(!shots[0].hide_ui);
-    assert_eq!((shots[1].width, shots[1].height), (1024, 500));
+    assert_eq!((shots[1].width, shots[1].height), (Some(1024), Some(500)));
     assert!(shots[1].hide_ui);
 }
 
@@ -69,4 +69,24 @@ fn rejects_rooted_and_drive_prefixed_paths() {
     let err = resolve_project_path(root, "../escape.json", "scene").unwrap_err();
     assert!(err.contains("escape"), "{err}");
     assert!(resolve_project_path(root, "scenes/a.json", "scene").is_ok());
+}
+
+#[test]
+fn omitted_size_defaults_to_none_for_scene_canvas_and_partial_fails() {
+    let root = Path::new("/tmp/proj");
+    let spec = r#"{
+        "out_dir": "store/shots",
+        "scene": "scenes/main.scene.json",
+        "shots": [{ "name": "auto", "tick": 5 }]
+    }"#;
+    let shots = parse_shots_spec(spec, root).unwrap();
+    assert_eq!(shots[0].width, None);
+    assert_eq!(shots[0].height, None);
+
+    let partial = r#"{
+        "out_dir": "store/shots",
+        "scene": "scenes/main.scene.json",
+        "shots": [{ "name": "bad", "width": 640 }]
+    }"#;
+    assert!(parse_shots_spec(partial, root).is_err());
 }

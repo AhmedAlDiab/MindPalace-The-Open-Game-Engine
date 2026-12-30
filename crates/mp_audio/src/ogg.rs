@@ -3,12 +3,13 @@
 //! Decoding is a game-thread operation: `lewton` allocates one `Vec<i16>` per
 //! packet internally, which must never happen on the audio thread. Everything
 //! returned here is plain 48 kHz interleaved stereo data the mixer can share
-//! through an [`Arc`](std::sync::Arc).
+//! through an [`Arc`].
 //!
 //! Sources that are mono are duplicated, sources with more than two channels
 //! keep the first two, and any rate other than 48 kHz is linearly resampled.
 
 use std::io::Cursor;
+use std::sync::Arc;
 
 use lewton::inside_ogg::OggStreamReader;
 
@@ -60,7 +61,8 @@ impl From<ClipError> for OggError {
 /// call, appending to a caller-owned buffer so streaming never grows a heap
 /// allocation per packet beyond `lewton`'s own return value.
 pub struct VorbisReader {
-    reader: OggStreamReader<Cursor<Vec<u8>>>,
+    bytes: Arc<[u8]>,
+    reader: OggStreamReader<Cursor<Arc<[u8]>>>,
     channels: usize,
     source_rate: u32,
     output_rate: u32,
@@ -94,7 +96,8 @@ impl VorbisReader {
         if bytes.is_empty() {
             return Err(OggError::Empty);
         }
-        let reader = OggStreamReader::new(Cursor::new(bytes))
+        let bytes: Arc<[u8]> = Arc::from(bytes);
+        let reader = OggStreamReader::new(Cursor::new(Arc::clone(&bytes)))
             .map_err(|error| OggError::Decode(error.to_string()))?;
         let channels = reader.ident_hdr.audio_channels as usize;
         if channels == 0 {
@@ -109,6 +112,7 @@ impl VorbisReader {
         let resampler = (source_rate != output_rate)
             .then(|| LinearResampler::with_output_rate(source_rate, output_rate));
         Ok(Self {
+            bytes,
             reader,
             channels,
             source_rate,
@@ -138,6 +142,18 @@ impl VorbisReader {
     /// Whether the last [`read_packet`](Self::read_packet) hit end of stream.
     pub fn is_finished(&self) -> bool {
         self.finished
+    }
+
+    /// Rewind the decoder cleanly back to frame 0 of the in-memory OGG stream.
+    pub fn rewind(&mut self) -> Result<(), OggError> {
+        let reader = OggStreamReader::new(Cursor::new(Arc::clone(&self.bytes)))
+            .map_err(|error| OggError::Decode(error.to_string()))?;
+        self.reader = reader;
+        self.resampler = (self.source_rate != self.output_rate)
+            .then(|| LinearResampler::with_output_rate(self.source_rate, self.output_rate));
+        self.packet.clear();
+        self.finished = false;
+        Ok(())
     }
 
     /// Decodes the next packet and appends interleaved `left,right` samples.

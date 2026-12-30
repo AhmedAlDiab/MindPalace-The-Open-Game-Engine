@@ -289,3 +289,51 @@ fn serve_rejects_flag_injection_on_positional_arguments() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn serve_dispatches_graph_query_op() {
+    let dir = temp_dir("graph-op");
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/graph-project");
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::copy(src.join("mindpalace.toml"), dir.join("mindpalace.toml")).unwrap();
+    std::fs::copy(
+        src.join("scenes/level2.scene.json"),
+        dir.join("scenes/level2.scene.json"),
+    )
+    .unwrap();
+    let build = Command::new(mp())
+        .args(["graph", "build", dir.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(build.status.success());
+    let sess = dir.join(".mp/serve_sess");
+    let mut child = Command::new(mp())
+        .args([
+            "serve",
+            dir.to_str().unwrap(),
+            "--session-dir",
+            sess.to_str().unwrap(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let req = "{\"type\":\"hello\",\"protocol_version\":1}\n{\"id\":1,\"op\":\"graph\",\"params\":{\"op\":\"find\",\"symbol\":\"goal\"}}\n{\"id\":2,\"op\":\"shutdown\"}\n";
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(req.as_bytes())
+        .unwrap();
+    drop(child.stdin.take());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let lines: Vec<serde_json::Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines[1]["ok"], true);
+    assert_eq!(lines[1]["result"]["command"], "graph query");
+    let _ = std::fs::remove_dir_all(&dir);
+}

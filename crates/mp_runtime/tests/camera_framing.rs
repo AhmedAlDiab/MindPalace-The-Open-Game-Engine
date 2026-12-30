@@ -8,6 +8,7 @@ fn aspect_padding_world_and_zoom_constraints() {
             x: 0.,
             y: 0.,
             zoom: 1.,
+            pixel_perfect: false,
         },
         42,
     );

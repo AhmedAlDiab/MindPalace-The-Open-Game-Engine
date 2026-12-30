@@ -92,6 +92,18 @@ fn paths_reject_unsafe_forms() {
 }
 
 #[test]
+fn logical_asset_key_strips_gz_suffix() {
+    assert_eq!(
+        logical_asset_key("assets/textures/art.atlas.rgba.gz"),
+        "assets/textures/art.atlas.rgba"
+    );
+    assert_eq!(
+        logical_asset_key("scenes/main.scene.json"),
+        "scenes/main.scene.json"
+    );
+}
+
+#[test]
 fn manifest_validation_rejects_bad_fields_and_flags() {
     let options = WebOptions::default();
     let good = manifest(&["assets/a.rgba", "s.json"], "s.json");
@@ -175,4 +187,16 @@ fn manifest_validation_rejects_zero_max_ticks_per_frame() {
     assert!(error.contains("max_ticks_per_frame"), "{error}");
     options.max_ticks_per_frame = 1;
     assert_eq!(valid.validate(&options), Ok(()));
+}
+
+#[test]
+fn readme_starter_mp_web_json_validates() {
+    let readme = include_str!("../README.md");
+    let (_, after_label) = readme
+        .split_once("`mp_web.json`:\n\n```json\n")
+        .expect("README mp_web.json snippet");
+    let (snippet, _) = after_label.split_once("\n```").expect("closing fence");
+    let parsed: BundleManifest =
+        serde_json::from_str(snippet).expect("README mp_web.json must deserialize");
+    assert_eq!(parsed.validate(&WebOptions::default()), Ok(()));
 }

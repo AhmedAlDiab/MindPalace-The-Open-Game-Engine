@@ -17,6 +17,7 @@ pub(crate) enum ErrorClass {
     Artifact,
     Bindgen,
     Publish,
+    Budget,
 }
 
 impl ErrorClass {
@@ -31,6 +32,7 @@ impl ErrorClass {
             Self::Artifact => "artifact",
             Self::Bindgen => "bindgen",
             Self::Publish => "publish",
+            Self::Budget => "budget",
         }
     }
 
@@ -38,6 +40,7 @@ impl ErrorClass {
         match self {
             Self::Usage | Self::Project | Self::Paths => 1,
             Self::Assets => 2,
+            Self::Budget => crate::EXIT_DIVERGENCE,
             Self::Toolchain | Self::Cargo | Self::Artifact | Self::Bindgen | Self::Publish => 4,
         }
     }
@@ -65,6 +68,9 @@ impl ErrorClass {
             Self::Publish => {
                 "ensure the output parent is writable and remove stale or conflicting files"
             }
+            Self::Budget => {
+                "reduce wasm or asset size (use `[profile.web]`, trim unused features/assets) to stay under the raw/gzip web bundle ceiling"
+            }
         }
     }
 }
@@ -75,6 +81,7 @@ pub(crate) struct Failure {
     pub(crate) class: ErrorClass,
     pub(crate) message: String,
     pub(crate) excerpt: Vec<String>,
+    pub(crate) extra: Option<serde_json::Map<String, Value>>,
 }
 
 impl Failure {
@@ -83,11 +90,17 @@ impl Failure {
             class,
             message: message.into(),
             excerpt: Vec::new(),
+            extra: None,
         }
     }
 
     pub(crate) fn with_excerpt(mut self, excerpt: Vec<String>) -> Self {
         self.excerpt = excerpt;
+        self
+    }
+
+    pub(crate) fn with_extra(mut self, extra: serde_json::Map<String, Value>) -> Self {
+        self.extra = Some(extra);
         self
     }
 
@@ -106,6 +119,11 @@ impl Failure {
         if !self.excerpt.is_empty() {
             value["error_excerpt"] = json!(self.excerpt);
         }
+        if let (Some(extra), Some(obj)) = (&self.extra, value.as_object_mut()) {
+            for (k, v) in extra {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
         value
     }
 
@@ -115,6 +133,7 @@ impl Failure {
         let error = match code {
             1 => CliError::validation(message),
             2 => CliError::asset(message),
+            3 => CliError::divergence(message),
             _ => CliError::toolchain(message),
         };
         error.reported_if(reported)

@@ -118,3 +118,22 @@ fn validate_ndk_for_discovers_ndk_from_local_properties() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn probe_ndk_llvm_tools_accepts_present_and_rejects_missing() {
+    let root = temp_dir("mp-ndk-llvm");
+    let err = probe_ndk_llvm_tools(&root).unwrap_err();
+    assert!(err.contains("ANDROID_NDK_HOME"), "{err}");
+
+    let bin = root.join("toolchains/llvm/prebuilt/linux-x86_64/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let err = probe_ndk_llvm_tools(&root).unwrap_err();
+    assert!(err.contains("aarch64-linux-android27-clang++"), "{err}");
+
+    std::fs::write(bin.join("aarch64-linux-android27-clang++"), "").unwrap();
+    assert!(probe_ndk_llvm_tools(&root).is_err());
+
+    std::fs::write(bin.join("llvm-ar"), "").unwrap();
+    assert_eq!(probe_ndk_llvm_tools(&root), Ok(()));
+    std::fs::remove_dir_all(root).unwrap();
+}

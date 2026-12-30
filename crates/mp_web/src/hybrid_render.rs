@@ -17,6 +17,7 @@ const HUD_CAPACITY: usize = 256;
 /// Owns the browser canvas surface, 3D renderer, 2D renderer, user state, and font.
 pub(crate) struct HybridRenderHost<S> {
     manager: RenderManager,
+    canvas: HtmlCanvasElement,
     renderer2d: Renderer2D,
     renderer3d: Renderer3D,
     default_mesh: MeshSlice3D,
@@ -56,6 +57,7 @@ impl<S> HybridRenderHost<S> {
             build_resources(canvas, width, height, backend, source, font_path, setup).await?;
         Ok(Self {
             manager: resources.manager,
+            canvas: resources.canvas,
             renderer2d: resources.renderer2d,
             renderer3d: resources.renderer3d,
             default_mesh: resources.default_mesh,
@@ -70,6 +72,11 @@ impl<S> HybridRenderHost<S> {
             rebuilds: crate::rebuild_budget::RebuildBudget::default(),
             error_scope: resources.error_scope,
         })
+    }
+
+    /// Active canvas element (updated if WebGL2 fallback replaced the DOM node).
+    pub(crate) fn canvas(&self) -> &HtmlCanvasElement {
+        &self.canvas
     }
 
     pub(crate) fn active_backend(&self) -> &'static str {
@@ -175,10 +182,10 @@ impl<S> HybridRenderHost<S> {
     }
 
     async fn rebuild_format(&mut self, format: TextureFormat) -> Result<(), WebError> {
-        let mut backend = self
-            .manager
-            .backend()
-            .ok_or_else(|| WebError::new("browser backend unavailable for format rebuild"))?;
+        let active = self.active_backend();
+        let mut backend = self.manager.backend().ok_or_else(|| {
+            WebError::new(format!("{active} backend unavailable for format rebuild"))
+        })?;
         validate_baseline_3d(&backend, format, Pipeline3DConfig::default()).map_err(|error| {
             WebError::new(format!(
                 "3D capabilities unsupported for format {format:?}: {error}"
@@ -220,6 +227,7 @@ impl<S> HybridRenderHost<S> {
         .await?;
         let _ = mp_render::take_gpu_error_for(self.error_scope);
         self.manager = resources.manager;
+        self.canvas = resources.canvas;
         self.renderer2d = resources.renderer2d;
         self.renderer3d = resources.renderer3d;
         self.default_mesh = resources.default_mesh;

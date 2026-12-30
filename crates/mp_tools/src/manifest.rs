@@ -23,6 +23,31 @@ pub struct Manifest {
     pub window: Option<WindowSection>,
     /// Sim.
     pub sim: Option<SimSection>,
+    /// Web.
+    pub web: WebSection,
+    /// Optional project validation contracts.
+    pub validation: ValidationSection,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+/// Optional `[validation]` contract section in `mindpalace.toml`.
+pub struct ValidationSection {
+    /// Entity names required to exist in the validated scene.
+    pub required_entities: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+/// Web build configuration section.
+pub struct WebSection {
+    /// Glob, suffix, or prefix patterns excluded from generated web bundles.
+    pub exclude_assets: Vec<String>,
+    /// Glob, suffix, or prefix patterns explicitly kept in generated web bundles.
+    pub include_assets: Vec<String>,
+    /// Compress `.rgba` assets into `.rgba.gz` during multi-file web staging.
+    #[serde(default)]
+    pub compress_assets: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]

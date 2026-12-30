@@ -14,8 +14,13 @@
 //! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
 #![deny(missing_docs)]
 
+pub mod gamepad;
 pub mod keyboard;
 pub mod overlay;
+pub mod pointer_look;
+pub mod pointer_owner;
+pub use pointer_look::PointerLookState;
+pub use pointer_owner::{MAX_POINTER_SLOTS, PointerOwnership};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -43,10 +48,16 @@ use serde_json::Value;
 
 pub mod audio_trace;
 pub mod calendar;
+pub mod canvas_space;
+mod entity_ops;
+pub use entity_ops::EntityGroup;
 pub mod entity_pool;
+pub mod feel;
 pub mod gestures;
 pub mod hierarchy;
 pub mod host_requests;
+mod hybrid_3d;
+pub mod physics_bridge;
 pub mod replay;
 pub use replay::MAX_SIM_TICKS;
 mod runtime_assets;
@@ -65,6 +76,10 @@ pub use stroke::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};
 pub use time_control::TimeControl;
 pub mod camera;
 pub use camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig, MAX_REASONABLE_ZOOM};
+pub mod action_map;
+pub use action_map::{
+    ActionMap, InputBinding, MAX_ACTION_NAME_BYTES, MAX_ACTIONS, MAX_BINDINGS_PER_ACTION,
+};
 pub mod anim_sm;
 mod animation_app;
 mod canonical_json;
@@ -72,20 +87,29 @@ pub mod collision;
 pub mod flipbook;
 mod font_access;
 pub mod fx;
+pub mod game_phase;
+pub use game_phase::{GamePhase, GamePhaseState};
+pub mod gameplay_helpers;
+pub use gameplay_helpers::{CooldownTimer, PathFollower};
 pub mod grid;
+mod hit_test;
 pub mod json_budget;
 pub mod levels;
+pub mod locale;
+mod serialized_resources;
 pub use levels::{LevelFailure, LevelSolveOutcome, LevelSpec, evaluate_level};
 pub mod motion;
 mod motion_app;
 pub mod music;
 pub mod particles;
+pub mod platformer;
 pub use mp_audio as audio;
 pub use mp_render as render;
+pub use platformer::{MovingPlatform, PlatformerFeel};
 mod prefab_spawn;
 pub mod prelude;
 pub mod render_stage;
-pub use render_stage::RenderStage;
+pub use render_stage::{RenderStage, RenderStageFuture};
 pub mod save;
 pub mod save_migrate;
 pub mod scenes;
@@ -96,9 +120,12 @@ pub mod stroke;
 mod stroke_geom;
 pub mod tilemap;
 pub mod tilemap_grid;
+mod tilemap_ops;
+pub use tilemap_ops::y_sort_depth;
 pub mod timeline;
 pub mod transition;
 pub mod tween;
+pub mod tween_pool;
 pub mod ui;
 
 pub use runtime_assets::{MAX_DATA_BYTES, TextureUpload};
@@ -196,13 +223,32 @@ pub trait GamePlugin: Send + Sync + 'static {
     /// Optional custom render stage executed before the 2D sprite and UI passes.
     ///
     /// Returning `None` (the default) keeps pure 2D games free of any 3D or
-    /// custom pipeline overhead.
+    /// custom pipeline overhead. Inside `RenderStage::prepare`, use
+    /// `app.unscaled_dt()` or `app.world_dt()` instead of
+    /// `std::time::Instant::now()` (which panics on `wasm32-unknown-unknown`).
     fn render_stage(
         &self,
         _backend: &mut dyn mp_render::GpuBackend,
         _format: mp_render::TextureFormat,
     ) -> Option<Box<dyn RenderStage>> {
         None
+    }
+
+    /// Optional async render-stage initializer used by browser (`wasm32`) and
+    /// async hosts so stages can validate WGSL and pipelines via
+    /// [`mp_render::AsyncGpuBackend`] (`Renderer3D::new_async`,
+    /// `Renderer2D::new_async`).
+    ///
+    /// The default implementation delegates to [`Self::render_stage`], keeping
+    /// all existing plugins backwards-compatible. Inside `RenderStage::prepare`,
+    /// use `app.unscaled_dt()` or `app.world_dt()` instead of
+    /// `std::time::Instant::now()` (which panics on `wasm32-unknown-unknown`).
+    fn render_stage_async<'a>(
+        &'a self,
+        mut backend: mp_render::AsyncBackend<'a>,
+        format: mp_render::TextureFormat,
+    ) -> RenderStageFuture<'a> {
+        Box::pin(async move { self.render_stage(&mut backend, format) })
     }
 
     /// Optional Back-press hook invoked before the host defaults to
@@ -227,6 +273,7 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<mp_schema::Parent>("Parent");
         app.register_component::<ShapeSdf>("ShapeSdf");
         app.register_component::<SpriteRenderer>("SpriteRenderer");
+        app.register_component::<mp_schema::SpriteOptions>("SpriteOptions");
         app.register_component::<NineSlice>("NineSlice");
         app.register_component::<TextMsdf>("TextMsdf");
         app.register_component::<mp_schema::ScreenSpace>("ScreenSpace");
@@ -234,6 +281,9 @@ impl GamePlugin for DeclarativePlugin {
         app.register_component::<mp_schema::Collider2d>("Collider2d");
         app.register_component::<Tilemap>("Tilemap");
         app.register_component::<mp_schema::Material2d>("Material2d");
+        app.register_component::<mp_schema::Mesh3D>("Mesh3D");
+        app.register_component::<mp_schema::Camera3DComponent>("Camera3D");
+        app.register_component::<mp_schema::CustomData>("Custom");
     }
 }
 
@@ -252,32 +302,255 @@ pub enum TouchPhase {
     Cancel,
 }
 
-/// One pointer sample in an input replay script.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+/// One pointer or keyboard sample in an input replay script.
+#[derive(Clone, Debug, PartialEq)]
 pub struct InputEvent {
     /// Tick.
     pub tick: u64,
     /// Stable id to move. When omitted, an entity named `player` is moved.
-    #[serde(default)]
     pub target: Option<u64>,
-    /// X component.
+    /// Optional widget or entity name resolved during replay (takes precedence when set).
+    pub target_name: Option<String>,
+    /// X component (defaults to `0.0` for keyboard events).
     pub x: f32,
-    /// Y component.
+    /// Y component (defaults to `0.0` for keyboard events).
     pub y: f32,
-    #[serde(default)]
-    /// Phase.
+    /// Touch phase (`Down`/`Up` for keyboard `key_down`/`key_up`).
     pub phase: TouchPhase,
     /// Multi-touch pointer id. Single-pointer scripts omit it and keep `0`.
-    #[serde(default)]
     pub pointer_id: u32,
     /// Optional explicit event time in microseconds.
     ///
     /// Omit it for a deterministic stamp derived from `tick`, which keeps
     /// locked hashes stable and replays byte-identical. Set it only when the
     /// script must model a real sub-tick delay.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp_us: Option<u64>,
+    /// Optional DOM `KeyboardEvent.code` for `key_down` / `key_up` replay events.
+    pub key: Option<String>,
+    /// Optional gamepad slot index (`0..MAX_GAMEPADS`) for gamepad replay events.
+    pub pad: Option<usize>,
+    /// Optional gamepad button for `phase: "gamepad_button"`.
+    pub button: Option<gamepad::GamepadButton>,
+    /// Optional pressed state for `phase: "gamepad_button"`.
+    pub pressed: Option<bool>,
+    /// Optional gamepad axis for `phase: "gamepad_axis"`.
+    pub axis: Option<gamepad::GamepadAxis>,
+    /// Optional normalized axis value for `phase: "gamepad_axis"`.
+    pub value: Option<f32>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputEventSerde {
+    tick: u64,
+    #[serde(default)]
+    target: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_name: Option<String>,
+    #[serde(default)]
+    x: f32,
+    #[serde(default)]
+    y: f32,
+    #[serde(default)]
+    phase: Option<String>,
+    #[serde(default)]
+    pointer_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timestamp_us: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pad: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    button: Option<gamepad::GamepadButton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pressed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    axis: Option<gamepad::GamepadAxis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value: Option<f32>,
+}
+
+impl Serialize for InputEvent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        if let Some(button) = self.button {
+            let pressed = self.pressed.unwrap_or(self.phase == TouchPhase::Down);
+            let pad = self.pad.unwrap_or(0);
+            let len = if self.timestamp_us.is_some() { 6 } else { 5 };
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("phase", "gamepad_button")?;
+            map.serialize_entry("pad", &pad)?;
+            map.serialize_entry("button", &button)?;
+            map.serialize_entry("pressed", &pressed)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        } else if let Some(axis) = self.axis {
+            let value = self.value.unwrap_or(0.0);
+            let pad = self.pad.unwrap_or(0);
+            let len = if self.timestamp_us.is_some() { 6 } else { 5 };
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("phase", "gamepad_axis")?;
+            map.serialize_entry("pad", &pad)?;
+            map.serialize_entry("axis", &axis)?;
+            map.serialize_entry("value", &value)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        } else if let Some(key) = &self.key {
+            let phase = match self.phase {
+                TouchPhase::Down => "key_down",
+                TouchPhase::Up => "key_up",
+                _ => {
+                    return Err(serde::ser::Error::custom(
+                        "keyboard InputEvent phase must be Down or Up",
+                    ));
+                }
+            };
+            let len = if self.timestamp_us.is_some() { 4 } else { 3 };
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("phase", phase)?;
+            map.serialize_entry("key", key)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        } else {
+            let len = 6
+                + usize::from(self.target_name.is_some())
+                + usize::from(self.timestamp_us.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("target", &self.target)?;
+            if let Some(name) = &self.target_name {
+                map.serialize_entry("target_name", name)?;
+            }
+            map.serialize_entry("x", &self.x)?;
+            map.serialize_entry("y", &self.y)?;
+            map.serialize_entry("phase", &self.phase)?;
+            map.serialize_entry("pointer_id", &self.pointer_id)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for InputEvent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = InputEventSerde::deserialize(deserializer)?;
+        let (phase, key, pad, button, pressed, axis, value) =
+            match raw.phase.as_deref() {
+                Some("gamepad_button") => {
+                    let button = raw.button.ok_or_else(|| {
+                        serde::de::Error::custom("gamepad_button requires `button`")
+                    })?;
+                    let pressed = raw.pressed.ok_or_else(|| {
+                        serde::de::Error::custom("gamepad_button requires `pressed`")
+                    })?;
+                    let phase = if pressed {
+                        TouchPhase::Down
+                    } else {
+                        TouchPhase::Up
+                    };
+                    (
+                        phase,
+                        None,
+                        Some(raw.pad.unwrap_or(0)),
+                        Some(button),
+                        Some(pressed),
+                        None,
+                        None,
+                    )
+                }
+                Some("gamepad_axis") => {
+                    let axis = raw
+                        .axis
+                        .ok_or_else(|| serde::de::Error::custom("gamepad_axis requires `axis`"))?;
+                    let value = raw
+                        .value
+                        .ok_or_else(|| serde::de::Error::custom("gamepad_axis requires `value`"))?;
+                    if !value.is_finite() {
+                        return Err(serde::de::Error::custom(
+                            "gamepad_axis `value` must be finite",
+                        ));
+                    }
+                    (
+                        TouchPhase::Move,
+                        None,
+                        Some(raw.pad.unwrap_or(0)),
+                        None,
+                        None,
+                        Some(axis),
+                        Some(value),
+                    )
+                }
+                Some("key_down") => {
+                    let key = raw.key.filter(|k| !k.is_empty()).ok_or_else(|| {
+                        serde::de::Error::custom("key_down requires non-empty `key`")
+                    })?;
+                    (TouchPhase::Down, Some(key), None, None, None, None, None)
+                }
+                Some("key_up") => {
+                    let key = raw.key.filter(|k| !k.is_empty()).ok_or_else(|| {
+                        serde::de::Error::custom("key_up requires non-empty `key`")
+                    })?;
+                    (TouchPhase::Up, Some(key), None, None, None, None, None)
+                }
+                other => {
+                    if raw.key.is_some() {
+                        return Err(serde::de::Error::custom(
+                            "`key` is only valid with phase `key_down` or `key_up`",
+                        ));
+                    }
+                    let phase = match other {
+                        None | Some("down") => TouchPhase::Down,
+                        Some("move") => TouchPhase::Move,
+                        Some("up") => TouchPhase::Up,
+                        Some("cancel") => TouchPhase::Cancel,
+                        Some(bad) => {
+                            return Err(serde::de::Error::unknown_variant(
+                                bad,
+                                &[
+                                    "down",
+                                    "move",
+                                    "up",
+                                    "cancel",
+                                    "key_down",
+                                    "key_up",
+                                    "gamepad_button",
+                                    "gamepad_axis",
+                                ],
+                            ));
+                        }
+                    };
+                    (phase, None, None, None, None, None, None)
+                }
+            };
+        Ok(Self {
+            tick: raw.tick,
+            target: raw.target,
+            target_name: raw.target_name.filter(|s| !s.is_empty()),
+            x: raw.x,
+            y: raw.y,
+            phase,
+            pointer_id: raw.pointer_id,
+            timestamp_us: raw.timestamp_us,
+            key,
+            pad,
+            button,
+            pressed,
+            axis,
+            value,
+        })
+    }
 }
 
 /// One live multi-touch sample, ingested at the next tick boundary.
@@ -299,6 +572,9 @@ pub struct TouchEvent {
     /// run to measure input latency, never across runs.
     pub timestamp_us: u64,
 }
+
+/// Canonical pointer identifier for the primary mouse or first touch pointer.
+pub const PRIMARY_POINTER_ID: u32 = 0;
 
 /// Built-in action names allowed in [`InputScript::held`] without redeclaration.
 pub const BUILTIN_ACTIONS: &[&str] = &[
@@ -545,6 +821,9 @@ pub struct Snapshot {
     /// Lazily extracted script state; omitted when no scripting hook is active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_state: Option<Value>,
+    /// Opt-in serialized singleton resources; omitted when none are registered.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resources: BTreeMap<String, Value>,
 }
 
 fn snapshot_schema() -> &'static str {
@@ -561,6 +840,25 @@ pub struct SnapshotEntity {
     pub name: Option<String>,
     /// Components.
     pub components: BTreeMap<String, Value>,
+}
+
+/// Optional semantic state hint reported by gameplay to `mp playtest`.
+///
+/// Reset to [`PlaytestHint::Playing`] by `clear_scene_input()` and excluded
+/// from snapshot JSON so simulation determinism hashes stay unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlaytestHint {
+    /// Normal active gameplay (default).
+    #[default]
+    Playing,
+    /// Intentionally paused waiting for player input (suppresses stuck alarm).
+    AwaitingInput,
+    /// Legitimate victory terminal state.
+    Won,
+    /// Legitimate defeat/game-over terminal state.
+    Lost,
+    /// Intentionally paused menu/modal state (suppresses stuck alarm).
+    Paused,
 }
 
 /// The deterministic app. All gameplay state lives here.
@@ -582,6 +880,7 @@ pub struct GameApp {
     unscaled_systems: Vec<FixedSystem>,
     names: BTreeMap<StableId, Option<String>>,
     scene_owned: BTreeSet<StableId>,
+    custom_data: BTreeMap<StableId, mp_schema::CustomData>,
     input: BTreeMap<u64, Vec<InputEvent>>,
     fixed_systems: BTreeMap<FixedStage, Vec<FixedSystem>>,
     pending_touches: Vec<TouchEvent>,
@@ -591,9 +890,16 @@ pub struct GameApp {
     strokes: stroke::StrokeBuffer,
     collision_diagnostics: std::cell::RefCell<collision::CollisionWorld>,
     ui_events: ui::WidgetEventSink,
+    ui_events_unscaled_seen: usize,
+    in_unscaled_step: bool,
+    capture_escape: bool,
+    exclusive_modals: bool,
     ui_mutations: Box<ui::UiMutations>,
     ui_badges: Vec<ui::Badge>,
+    ui_widget_names: Vec<Option<String>>,
+    ui_widget_ids: BTreeMap<String, u16>,
     next_badge_handle: u64,
+    headless: bool,
     safe_area: SafeAreaInsets,
     surface_size: Option<[u32; 2]>,
     atlases: BTreeMap<String, AtlasAsset>,
@@ -623,8 +929,14 @@ pub struct GameApp {
     held_action_count: usize,
     missed_name_lookups: std::cell::Cell<u32>,
     keyboard: keyboard::KeyboardState,
+    gamepad: gamepad::GamepadState,
+    pointer_look: pointer_look::PointerLookState,
+    pointer_ownership: pointer_owner::PointerOwnership,
+    playtest_hint: PlaytestHint,
     overlay: overlay::OverlayState,
     resources: BTreeMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
+    serialized_resources: BTreeMap<String, serialized_resources::SerializedResourceCodec>,
+    phase: GamePhaseState,
     runtime_components: BTreeSet<std::any::TypeId>,
 }
 
@@ -676,6 +988,23 @@ impl GameApp {
         Self::build(scene, seed, Some(source), scene_path.into(), Some(plugin))
     }
 
+    /// Load a `.scene.json` file from `scene_path` through `source` and build an app with `plugin`.
+    pub fn from_scene_path_with_plugin(
+        scene_path: impl AsRef<Path>,
+        seed: u64,
+        source: Arc<dyn AssetSource>,
+        plugin: &dyn GamePlugin,
+    ) -> Result<Self, BuildError> {
+        let path = scene_path.as_ref();
+        let bytes = source.read_bytes(path).map_err(|err| {
+            BuildError::Asset(format!("failed to read scene `{}`: {err}", path.display()))
+        })?;
+        let scene: Scene = serde_json::from_slice(&bytes).map_err(|err| {
+            BuildError::Asset(format!("failed to parse scene `{}`: {err}", path.display()))
+        })?;
+        Self::from_scene_with_source_and_plugin(scene, seed, source, path.to_path_buf(), plugin)
+    }
+
     fn build(
         scene: Scene,
         seed: u64,
@@ -709,6 +1038,7 @@ impl GameApp {
             tick: 0,
             names: BTreeMap::new(),
             scene_owned: BTreeSet::new(),
+            custom_data: BTreeMap::new(),
             input: BTreeMap::new(),
             fixed_systems: BTreeMap::new(),
             pending_touches: Vec::with_capacity(64),
@@ -718,9 +1048,16 @@ impl GameApp {
             strokes: stroke::StrokeBuffer::new(StrokeConfig::default()),
             collision_diagnostics: std::cell::RefCell::new(collision::CollisionWorld::new()),
             ui_events: ui::WidgetEventSink::new(),
+            ui_events_unscaled_seen: 0,
+            in_unscaled_step: false,
+            capture_escape: false,
+            exclusive_modals: false,
             ui_mutations: Box::default(),
             ui_badges: Vec::new(),
+            ui_widget_names: Vec::new(),
+            ui_widget_ids: BTreeMap::new(),
             next_badge_handle: u64::from(u16::MAX) + 1,
+            headless: false,
             safe_area: SafeAreaInsets::ZERO,
             surface_size: None,
             atlases: BTreeMap::new(),
@@ -747,16 +1084,34 @@ impl GameApp {
             held_action_count: 0,
             missed_name_lookups: std::cell::Cell::new(0),
             keyboard: keyboard::KeyboardState::new(),
+            gamepad: gamepad::GamepadState::new(),
+            pointer_look: pointer_look::PointerLookState::new(),
+            pointer_ownership: pointer_owner::PointerOwnership::new(),
+            playtest_hint: PlaytestHint::Playing,
             overlay: overlay::OverlayState::new(),
             resources: BTreeMap::new(),
+            serialized_resources: BTreeMap::new(),
+            phase: GamePhaseState::new(),
             runtime_components: BTreeSet::new(),
         };
+        app.ui_widget_names = collect_ui_widget_names(&app.scene);
+        app.ui_widget_ids = build_ui_widget_ids(&app.ui_widget_names);
+        // Expand prefabs and reserve scene IDs BEFORE `plugin.register` runs so
+        // `app.spawn()` inside `register` cannot collide with scene entity IDs.
+        let expanded = mp_schema::expand_prefab_instances(&app.scene).map_err(BuildError::Asset)?;
+        if !expanded.is_empty() {
+            app.scene.root_entities.extend(expanded);
+            app.scene.instances.clear();
+        }
+        if let Some(max_id) = assign_ids(&app.scene.root_entities).into_iter().max() {
+            app.world.reserve_through(StableId(max_id));
+        }
         DeclarativePlugin.register(&mut app);
         if let Some(plugin) = plugin {
             plugin.register(&mut app);
         }
         app.load_entities()?;
-        app.load_initial_assets()?;
+        app.load_initial_assets_preserving_preloaded()?;
         Ok(app)
     }
 
@@ -874,6 +1229,192 @@ impl GameApp {
         self.keyboard.clear();
     }
 
+    /// Record gamepad connection state for slot `pad` (`0..gamepad::MAX_GAMEPADS`).
+    pub fn on_gamepad_connected(&mut self, pad: usize, connected: bool) {
+        self.gamepad.on_connected(pad, connected);
+    }
+
+    /// Record a gamepad button press or release on slot `pad`.
+    pub fn on_gamepad_button(&mut self, pad: usize, button: gamepad::GamepadButton, pressed: bool) {
+        self.gamepad.on_button(pad, button, pressed);
+    }
+
+    /// Record a raw gamepad axis value on slot `pad` (finite-guarded and clamped).
+    pub fn on_gamepad_axis(&mut self, pad: usize, axis: gamepad::GamepadAxis, value: f32) {
+        self.gamepad.on_axis(pad, axis, value);
+    }
+
+    /// Return `true` if gamepad slot `pad` is currently connected.
+    pub fn is_gamepad_connected(&self, pad: usize) -> bool {
+        self.gamepad.is_connected(pad)
+    }
+
+    /// Return `true` while `button` is held on gamepad slot `pad`.
+    pub fn is_gamepad_button_down(&self, pad: usize, button: gamepad::GamepadButton) -> bool {
+        self.gamepad.is_button_down(pad, button)
+    }
+
+    /// Return `true` if `button` was pressed on gamepad slot `pad` during the current tick.
+    pub fn is_gamepad_button_just_pressed(
+        &self,
+        pad: usize,
+        button: gamepad::GamepadButton,
+    ) -> bool {
+        self.gamepad.is_button_just_pressed(pad, button)
+    }
+
+    /// Return the deadzoned axis value on gamepad slot `pad` using the default deadzone (`0.15`).
+    pub fn gamepad_axis(&self, pad: usize, axis: gamepad::GamepadAxis) -> f32 {
+        self.gamepad.axis(pad, axis)
+    }
+
+    /// Return the axis value on gamepad slot `pad` using an explicit deadzone.
+    pub fn gamepad_axis_with_deadzone(
+        &self,
+        pad: usize,
+        axis: gamepad::GamepadAxis,
+        deadzone: f32,
+    ) -> f32 {
+        self.gamepad.axis_with_deadzone(pad, axis, deadzone)
+    }
+
+    /// Accumulate a relative mouse delta for the current simulation tick.
+    ///
+    /// Non-finite values are ignored. Deltas survive pause/hitstop until the
+    /// next active `FixedStage` tick finishes.
+    pub fn on_mouse_delta(&mut self, dx: f32, dy: f32) {
+        self.pointer_look.on_mouse_delta(dx, dy);
+    }
+
+    /// Return the accumulated `[dx, dy]` mouse delta for the current tick.
+    pub fn mouse_delta(&self) -> [f32; 2] {
+        self.pointer_look.mouse_delta()
+    }
+
+    /// Accumulate a normalized mouse wheel / scroll delta for the current simulation tick.
+    ///
+    /// Non-finite values are ignored. Deltas survive pause/hitstop until the
+    /// next active `FixedStage` tick finishes and are reset on scene transitions.
+    pub fn on_wheel(&mut self, dx: f32, dy: f32) {
+        self.pointer_look.on_wheel(dx, dy);
+    }
+
+    /// Return the accumulated `[dx, dy]` mouse wheel / scroll delta for the current tick.
+    pub fn wheel_delta(&self) -> [f32; 2] {
+        self.pointer_look.wheel_delta()
+    }
+
+    /// Request or release pointer lock on hosts that support it.
+    pub fn set_pointer_lock_requested(&mut self, locked: bool) {
+        self.pointer_look.set_pointer_lock_requested(locked);
+    }
+
+    /// Return `true` when gameplay currently requests pointer lock.
+    pub fn pointer_lock_requested(&self) -> bool {
+        self.pointer_look.pointer_lock_requested()
+    }
+
+    /// Record whether the host currently holds a pointer lock/grab.
+    pub fn set_pointer_locked(&mut self, locked: bool) {
+        self.pointer_look.set_pointer_locked(locked);
+    }
+
+    /// Return `true` when the host reports an active pointer lock/grab.
+    pub fn is_pointer_locked(&self) -> bool {
+        self.pointer_look.is_pointer_locked()
+    }
+
+    /// Record the latest logical hover cursor position (non-finite values are ignored).
+    pub fn on_cursor_move(&mut self, x: f32, y: f32) {
+        self.pointer_look.on_cursor_move(x, y);
+    }
+
+    /// Clear the hover cursor position (e.g. when the cursor leaves or loses focus).
+    pub fn clear_cursor(&mut self) {
+        self.pointer_look.clear_cursor();
+    }
+
+    /// Return the latest logical hover cursor position, if known.
+    pub fn cursor_pos(&self) -> Option<[f32; 2]> {
+        self.pointer_look.cursor_pos()
+    }
+
+    /// Claim `pointer_id` for logical control `slot` (`0..MAX_POINTER_SLOTS`).
+    pub fn claim_pointer(&mut self, slot: u8, pointer_id: u32) -> bool {
+        self.pointer_ownership.claim_pointer(slot, pointer_id)
+    }
+
+    /// Return the pointer id currently owned by logical `slot`, if any.
+    pub fn pointer_for(&self, slot: u8) -> Option<u32> {
+        self.pointer_ownership.pointer_for(slot)
+    }
+
+    /// Return the logical slot currently owning `pointer_id`, if any.
+    pub fn owner_of(&self, pointer_id: u32) -> Option<u8> {
+        self.pointer_ownership.owner_of(pointer_id)
+    }
+
+    /// Release whichever pointer is currently held by logical `slot`.
+    pub fn release_pointer(&mut self, slot: u8) {
+        self.pointer_ownership.release_pointer(slot);
+    }
+
+    /// Release `pointer_id` from whichever logical slot currently owns it.
+    pub fn release_pointer_id(&mut self, pointer_id: u32) {
+        self.pointer_ownership.release_pointer_id(pointer_id);
+    }
+
+    /// Release every logical pointer ownership slot.
+    pub fn release_all_pointers(&mut self) {
+        self.pointer_ownership.release_all_pointers();
+    }
+
+    /// Re-arm an empty logical `slot` from an unclaimed `Move` sample once
+    /// movement from `anchor` exceeds `min_delta_px`.
+    pub fn try_rearm_unclaimed_move(
+        &mut self,
+        slot: u8,
+        pointer_id: u32,
+        anchor: [f32; 2],
+        current: [f32; 2],
+        min_delta_px: f32,
+    ) -> bool {
+        self.pointer_ownership.try_rearm_unclaimed_move(
+            slot,
+            pointer_id,
+            anchor,
+            current,
+            min_delta_px,
+        )
+    }
+
+    /// Return the authored name of UI widget slot `widget` in O(1) without allocating.
+    pub fn ui_widget_name(&self, widget: u16) -> Option<&str> {
+        self.ui_widget_names
+            .get(widget as usize)
+            .and_then(Option::as_deref)
+    }
+
+    /// Set the semantic playtest outcome/state hint for `mp playtest`.
+    pub fn set_playtest_hint(&mut self, hint: PlaytestHint) {
+        self.playtest_hint = hint;
+    }
+
+    /// Return the current semantic playtest hint (defaults to [`PlaytestHint::Playing`]).
+    pub fn playtest_hint(&self) -> PlaytestHint {
+        self.playtest_hint
+    }
+
+    /// Configure whether desktop preview forwards `Escape` to gameplay instead of exiting.
+    pub fn set_capture_escape(&mut self, capture: bool) {
+        self.capture_escape = capture;
+    }
+
+    /// Return `true` when desktop preview should forward `Escape` to gameplay keys.
+    pub fn captures_escape(&self) -> bool {
+        self.capture_escape
+    }
+
     /// Set persistent overlay text, or clear it with `None`.
     pub fn set_overlay_text(&mut self, text: Option<&str>) {
         self.overlay.set_text(text);
@@ -935,6 +1476,7 @@ impl GameApp {
         self.cancel_entity_motion(id);
         self.names.remove(&id);
         self.scene_owned.remove(&id);
+        self.custom_data.remove(&id);
         self.world.despawn(id)
     }
 
@@ -1049,6 +1591,10 @@ impl GameApp {
     pub fn hitstop(&mut self, ticks: u32) {
         self.time_control.hitstop(ticks);
     }
+    /// Request hitstop using `max(current_hitstop, ticks)` so simultaneous hits do not stack.
+    pub fn request_hitstop_max(&mut self, ticks: u32) {
+        self.time_control.hitstop(ticks);
+    }
     /// Add unscaled system.
     pub fn add_unscaled_system(&mut self, system: FixedSystem) {
         self.unscaled_systems.push(system);
@@ -1154,7 +1700,7 @@ impl GameApp {
             let feed = audio
                 .take_stream_feed()
                 .ok_or(music::MusicError::AlreadyStreaming)?;
-            match mp_audio::MusicStream::open_ogg_checked(bytes, feed) {
+            match mp_audio::MusicStream::from_bytes_checked(bytes, feed) {
                 Ok(stream) => Ok(stream),
                 Err((error, feed)) => {
                     audio.return_stream_feed(feed);
@@ -1179,6 +1725,15 @@ impl GameApp {
     /// The active music stream, if one is open.
     pub fn music_mut(&mut self) -> Option<&mut music::MusicStage> {
         self.music.as_mut()
+    }
+
+    /// Enable or disable seamless looping on the active music stream.
+    pub fn set_music_looping(&mut self, looping: bool) -> bool {
+        let Some(stage) = self.music.as_mut() else {
+            return false;
+        };
+        stage.set_looping(looping);
+        true
     }
 
     /// Decodes up to the stream budget into the music ring; returns frames
@@ -1238,9 +1793,44 @@ impl GameApp {
         &self.storage
     }
 
-    /// Mutable store handle for `save`/`delete`.
+    /// Mutable session-RAM [`storage::MemoryStorage`] handle for `save`/`delete`.
+    ///
+    /// Note: this store lives only in memory for the current run and is reset on
+    /// restart. For cross-reload persistence (Web `localStorage`, Desktop files,
+    /// Android encrypted storage), use [`Self::save_persistent`] /
+    /// [`Self::load_persistent`] (or [`Self::request_storage`]) and poll
+    /// [`Self::take_storage_reply`].
     pub fn storage_mut(&mut self) -> &mut storage::MemoryStorage {
         &mut self.storage
+    }
+
+    /// Queue a cross-reload persistent save request through the host storage service.
+    ///
+    /// Poll [`Self::take_storage_reply`] on subsequent ticks to observe completion.
+    pub fn save_persistent(&mut self, key: &str, value: Vec<u8>) {
+        self.request_storage(StorageRequest::Save {
+            key: key.to_owned(),
+            value,
+        });
+    }
+
+    /// Queue a cross-reload persistent read request through the host storage service.
+    ///
+    /// Poll [`Self::take_storage_reply`] on subsequent ticks to observe the loaded bytes.
+    pub fn load_persistent(&mut self, key: &str) {
+        self.request_storage(StorageRequest::Read {
+            key: key.to_owned(),
+        });
+    }
+
+    /// Seek the active music stream deterministically to `seconds`.
+    ///
+    /// Returns `false` if no music stream is open, the stream errored, or
+    /// `seconds` is non-finite.
+    pub fn seek_music(&mut self, seconds: f32) -> bool {
+        self.music
+            .as_mut()
+            .is_some_and(|stage| stage.seek_seconds(seconds))
     }
 
     /// UTC date this run observes.
@@ -1374,8 +1964,15 @@ impl GameApp {
     }
 
     /// Widget events waiting for the next tick; readable by every fixed stage.
+    /// Inside unscaled systems, only events not yet seen on an earlier tick are returned.
     pub fn ui_events(&self) -> &[ui::WidgetEvent] {
-        self.ui_events.as_slice()
+        let slice = self.ui_events.as_slice();
+        if self.in_unscaled_step {
+            let start = self.ui_events_unscaled_seen.min(slice.len());
+            &slice[start..]
+        } else {
+            slice
+        }
     }
 
     /// Route host touch/back events here. Drained only after fixed systems run.
@@ -1564,6 +2161,7 @@ impl GameApp {
         .map(|s| self.fixed_systems.get(&s).map_or(0, Vec::len));
         self.world.debug_assert_consistent();
         self.tick = self.tick.wrapping_add(1);
+        self.phase.tick();
         self.time_control.begin_tick();
         let world_dt = self.world_dt();
         self.tick_touches.clear();
@@ -1571,10 +2169,13 @@ impl GameApp {
         self.strokes.clear_events();
         self.ingest_live_touches();
         self.apply_input(self.tick);
+        self.in_unscaled_step = true;
         for index in 0..self.unscaled_systems.len() {
             let system = self.unscaled_systems[index];
             system(self);
         }
+        self.in_unscaled_step = false;
+        self.ui_events_unscaled_seen = self.ui_events.len();
         if world_dt > 0. {
             let current = self.tick_touches.len();
             while let Some(event) = self.buffered_touches.pop() {
@@ -1603,7 +2204,14 @@ impl GameApp {
                 self.buffered_touches.push(*event);
             }
         } else {
-            self.buffered_touches.clear();
+            // Discard queued taps/moves while paused, but preserve terminal
+            // releases (`Up`/`Cancel`) so active drags never stick on resume.
+            self.buffered_touches.retain_terminal();
+            for event in &self.tick_touches {
+                if matches!(event.phase, TouchPhase::Up | TouchPhase::Cancel) {
+                    self.buffered_touches.push(*event);
+                }
+            }
             self.gestures.clear();
             self.strokes.clear();
         }
@@ -1621,6 +2229,8 @@ impl GameApp {
         self.apply_scene_requests(transition_event);
         if !self.time_control.buffering_touches() && world_dt > 0. {
             self.keyboard.end_tick();
+            self.gamepad.end_tick();
+            self.pointer_look.end_tick();
             self.overlay.tick();
         }
         // Keep the music ring ahead of the device. Inert without a stream.
@@ -1630,6 +2240,7 @@ impl GameApp {
         // fixed tick even when the host runs several catch-up ticks.
         if !self.time_control.buffering_touches() {
             self.ui_events.clear();
+            self.ui_events_unscaled_seen = 0;
             self.host_requests.back = false;
         }
     }
@@ -1693,6 +2304,13 @@ impl GameApp {
             .filter(|e| e.components.camera_2d.is_some())
             .count()
             > 1
+            || self
+                .scene
+                .root_entities
+                .iter()
+                .filter(|e| e.components.camera_3d.is_some())
+                .count()
+                > 1
         {
             return Err(BuildError::DuplicateCamera);
         }
@@ -1716,17 +2334,18 @@ impl GameApp {
         };
         self.names.insert(id, def.name.clone());
         self.scene_owned.insert(id);
-        self.sync_scene_components(entity, def);
+        self.sync_scene_components(id, entity, def);
         Ok(())
     }
 
     /// Apply built-in component values while leaving custom components intact.
-    fn sync_scene_components(&mut self, entity: Entity, def: &EntityDef) {
+    fn sync_scene_components(&mut self, id: StableId, entity: Entity, def: &EntityDef) {
         sync_component(&mut self.world, entity, &def.components.transform);
         sync_component(&mut self.world, entity, &def.components.parent);
         sync_component(&mut self.world, entity, &def.components.camera_2d);
         sync_component(&mut self.world, entity, &def.components.shape_sdf);
         sync_component(&mut self.world, entity, &def.components.sprite_renderer);
+        sync_component(&mut self.world, entity, &def.components.sprite_options);
         sync_component(&mut self.world, entity, &def.components.nine_slice);
         sync_component(&mut self.world, entity, &def.components.text_msdf);
         sync_component(&mut self.world, entity, &def.components.screen_space);
@@ -1734,6 +2353,14 @@ impl GameApp {
         sync_component(&mut self.world, entity, &def.components.collider);
         sync_component(&mut self.world, entity, &def.components.tilemap);
         sync_component(&mut self.world, entity, &def.components.material_2d);
+        sync_component(&mut self.world, entity, &def.components.mesh_3d);
+        sync_component(&mut self.world, entity, &def.components.camera_3d);
+        sync_component(&mut self.world, entity, &def.components.custom);
+        if let Some(custom) = &def.components.custom {
+            self.custom_data.insert(id, custom.clone());
+        } else {
+            self.custom_data.remove(&id);
+        }
         if let Some(camera) = &def.components.camera_2d {
             self.camera = camera.clone();
         }
@@ -1777,6 +2404,12 @@ impl GameApp {
             .filter(|e| e.components.camera_2d.is_some())
             .count()
             > 1
+            || scene
+                .root_entities
+                .iter()
+                .filter(|e| e.components.camera_3d.is_some())
+                .count()
+                > 1
         {
             return Err(BuildError::DuplicateCamera);
         }
@@ -1824,7 +2457,7 @@ impl GameApp {
             let id = StableId(raw_id);
             if let Some(entity) = self.world.entity(id) {
                 self.names.insert(id, def.name.clone());
-                self.sync_scene_components(entity, def);
+                self.sync_scene_components(id, entity, def);
             } else {
                 self.spawn_scene_entity(id, def)?;
             }
@@ -1832,6 +2465,8 @@ impl GameApp {
         self.clear_motion();
         self.fx = fx::FxState::from_scene(&scene, self.seed);
         self.camera_rig.reload(&self.camera, self.seed);
+        self.ui_widget_names = collect_ui_widget_names(&scene);
+        self.ui_widget_ids = build_ui_widget_ids(&self.ui_widget_names);
         self.scene = scene;
         self.ui_badges.clear();
         self.scene_manager.reloaded();
@@ -1850,6 +2485,37 @@ impl GameApp {
     pub fn reload_assets(&mut self) -> Result<(), BuildError> {
         self.load_initial_assets()?;
         self.scene_manager.assets_changed();
+        Ok(())
+    }
+    fn load_initial_assets_preserving_preloaded(&mut self) -> Result<(), BuildError> {
+        let Some(source) = self.asset_source.clone() else {
+            return Ok(());
+        };
+        let base = self
+            .scene_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let mut next_slots = self.texture_slots.clone();
+        let (mut atlases, mut fonts) = load_asset_metadata(
+            &self.scene,
+            &self.asset_root,
+            &base,
+            source.as_ref(),
+            (&self.atlases, &self.fonts),
+            &mut next_slots,
+        )?;
+        // Preserve any atlases or fonts preloaded inside `GamePlugin::register`.
+        for (key, asset) in std::mem::take(&mut self.atlases) {
+            atlases.entry(key).or_insert(asset);
+        }
+        for (key, asset) in std::mem::take(&mut self.fonts) {
+            fonts.entry(key).or_insert(asset);
+        }
+        self.atlases = atlases;
+        self.fonts = fonts;
+        self.texture_slots = next_slots;
+        self.sync_live_texture_slots();
         Ok(())
     }
     fn load_initial_assets(&mut self) -> Result<(), BuildError> {
@@ -1959,6 +2625,31 @@ impl GameApp {
         }
     }
 
+    /// Current [`GamePhase`] lifecycle state (excluded from canonical state hash).
+    pub fn phase(&self) -> GamePhase {
+        self.phase.current
+    }
+
+    /// Previous [`GamePhase`] before the most recent transition.
+    pub fn previous_phase(&self) -> GamePhase {
+        self.phase.previous
+    }
+
+    /// Number of [`Self::step`] calls elapsed in the current [`GamePhase`].
+    pub fn ticks_in_phase(&self) -> u64 {
+        self.phase.ticks_in_phase
+    }
+
+    /// Transition to `next` phase. Returns `false` if already in `next`.
+    pub fn set_phase(&mut self, next: GamePhase) -> bool {
+        self.phase.set(next)
+    }
+
+    /// Return `true` when the app is currently in [`GamePhase::Play`].
+    pub fn is_playing(&self) -> bool {
+        self.phase.is_playing()
+    }
+
     /// Serialise every registered component, sorted by `StableId`.
     pub fn snapshot(&self) -> Snapshot {
         let mut entities = Vec::with_capacity(self.world.len());
@@ -1982,6 +2673,7 @@ impl GameApp {
             &entities,
             script_state.as_ref(),
         );
+        let resources = self.snapshot_serialized_resources();
         Snapshot {
             schema: SNAPSHOT_SCHEMA_URL,
             tick: self.tick,
@@ -1989,6 +2681,7 @@ impl GameApp {
             state_hash,
             entities,
             script_state,
+            resources,
         }
     }
 
@@ -2002,6 +2695,44 @@ impl GameApp {
             snapshot.script_state.as_ref(),
         );
         serde_json::to_string(&value).expect("canonical state is serialisable")
+    }
+
+    /// Serialize state JSON for `--dump-state`, optionally omitting hidden entities.
+    ///
+    /// Includes the `Visible` component value when present on an entity without
+    /// altering [`Self::snapshot`] or the locked canonical `state_hash`.
+    pub fn dump_state_string(&self, visible_only: bool) -> String {
+        let mut snapshot = self.snapshot();
+        let mut entities = Vec::with_capacity(snapshot.entities.len());
+        for mut entity in snapshot.entities.drain(..) {
+            let id = StableId(entity.id);
+            let is_vis = self.is_visible(id);
+            if visible_only && !is_vis {
+                continue;
+            }
+            if let Ok(vis) = self.world.get::<&mp_schema::Visible>(id) {
+                entity
+                    .components
+                    .entry("Visible".to_owned())
+                    .or_insert_with(|| Value::Bool(vis.0));
+            }
+            entities.push(entity);
+        }
+        let mut value = canonical_state_value(
+            snapshot.tick,
+            snapshot.time_seconds,
+            &entities,
+            snapshot.script_state.as_ref(),
+        );
+        if !snapshot.resources.is_empty()
+            && let Value::Object(ref mut map) = value
+        {
+            map.insert(
+                "resources".to_owned(),
+                serde_json::to_value(&snapshot.resources).expect("resources are serialisable"),
+            );
+        }
+        serde_json::to_string(&value).expect("dump state is serialisable")
     }
 
     /// Convenience allocating form of [`GameApp::quads_into`].
@@ -2080,6 +2811,14 @@ impl GameApp {
                 && let Some(uv) = frame_uv(&atlas.meta, &sprite.frame)
                 && let Some(frame) = atlas.meta.frames.get(&sprite.frame)
             {
+                let opts = self
+                    .world
+                    .world()
+                    .get::<&mp_schema::SpriteOptions>(entity)
+                    .ok();
+                let additive = opts.as_deref().is_some_and(|o| o.additive);
+                let depth_hint = opts.as_deref().map_or(0, |o| o.depth_hint);
+                let flash_color = opts.as_deref().map_or([0.0; 4], |o| o.flash_color);
                 push_sprite_quad(
                     out,
                     frame,
@@ -2088,6 +2827,9 @@ impl GameApp {
                     linear_rgba(sprite.color),
                     atlas.texture_slot_id,
                     sprite.z_layer,
+                    additive,
+                    depth_hint,
+                    flash_color,
                 );
             }
             if let Some(nine) = nine
@@ -2434,6 +3176,70 @@ fn check_hierarchy(scene: &Scene) -> Result<(), BuildError> {
 
 type AssetMaps = (BTreeMap<String, AtlasAsset>, BTreeMap<String, FontAsset>);
 
+fn build_ui_widget_ids(names: &[Option<String>]) -> BTreeMap<String, u16> {
+    let mut map = BTreeMap::new();
+    for (idx, name) in names.iter().enumerate() {
+        if let Some(name) = name
+            && let Ok(slot) = u16::try_from(idx)
+        {
+            map.entry(name.clone()).or_insert(slot);
+        }
+    }
+    map
+}
+
+fn collect_ui_widget_names(scene: &Scene) -> Vec<Option<String>> {
+    fn visit(def: &WidgetDef, out: &mut Vec<Option<String>>) {
+        if out.len() >= ui::MAX_WIDGETS {
+            return;
+        }
+        match def {
+            WidgetDef::Stack(s) => {
+                if s.fill.is_some() {
+                    out.push(s.name.clone());
+                }
+                for child in &s.children {
+                    visit(child, out);
+                }
+            }
+            WidgetDef::GridLayout(g) => {
+                if g.fill.is_some() {
+                    out.push(g.name.clone());
+                }
+                for child in &g.children {
+                    visit(child, out);
+                }
+            }
+            WidgetDef::Scroll(s) => {
+                out.push(s.name.clone());
+                for child in &s.children {
+                    visit(child, out);
+                }
+            }
+            WidgetDef::Modal(m) => {
+                out.push(m.name.clone());
+                for child in &m.children {
+                    visit(child, out);
+                }
+            }
+            WidgetDef::Button(d) => out.push(d.name.clone()),
+            WidgetDef::Toggle(d) => out.push(d.name.clone()),
+            WidgetDef::Slider(d) => out.push(d.name.clone()),
+            WidgetDef::Image(d) => out.push(d.name.clone()),
+            WidgetDef::ProgressBar(d) | WidgetDef::Gauge(d) => out.push(d.name.clone()),
+            WidgetDef::Badge(d) => out.push(d.name.clone()),
+            WidgetDef::RadialDial(d) => out.push(d.name.clone()),
+            WidgetDef::Text(_) => {}
+        }
+    }
+
+    let mut names = Vec::new();
+    if let Some(ui_doc) = &scene.ui {
+        visit(&ui_doc.root, &mut names);
+    }
+    names
+}
+
 /// Collect the atlas references named by `Image` widgets so a UI-only atlas
 /// still loads. Sprites without an explicit `atlas` are skipped: they resolve
 /// against whatever atlas another consumer already loaded.
@@ -2615,7 +3421,8 @@ pub fn frame_placement(frame: &AtlasFrame, transform: &Transform) -> ([f32; 2], 
     )
 }
 
-/// Append the sprite quad for `frame`, honouring trim placement.
+/// Append the sprite quad for `frame`, honouring trim placement, blend mode, and `depth_hint`.
+#[allow(clippy::too_many_arguments)]
 fn push_sprite_quad(
     out: &mut Vec<QuadInstance>,
     frame: &AtlasFrame,
@@ -2624,6 +3431,9 @@ fn push_sprite_quad(
     color: [f32; 4],
     texture_slot_id: u32,
     z_layer: f32,
+    additive: bool,
+    depth_hint: i32,
+    flash_color: [f32; 4],
 ) {
     let (center, size) = frame_placement(frame, transform);
     let [u0, v0, u1, v1] = uv;
@@ -2633,7 +3443,7 @@ fn push_sprite_quad(
         if transform.scale_x < 0.0 { u0 } else { u1 },
         if transform.scale_y < 0.0 { v0 } else { v1 },
     ];
-    out.push(QuadInstance::sprite(
+    let mut quad = QuadInstance::sprite(
         center,
         size,
         transform.rot,
@@ -2641,7 +3451,17 @@ fn push_sprite_quad(
         color,
         texture_slot_id,
         z_layer,
-    ));
+    );
+    if additive {
+        quad.set_blend_mode(mp_render_2d::BlendMode2D::Additive);
+    }
+    if depth_hint != 0 {
+        quad.set_depth_hint(depth_hint);
+    }
+    if flash_color[3] != 0.0 {
+        quad.set_flash_color(flash_color);
+    }
+    out.push(quad);
 }
 
 fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
@@ -2649,7 +3469,8 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
     let half_h = (shape.size[1] * transform.scale_y.abs() * 0.5).max(0.0);
     let radius = match shape.shape {
         ShapeKind::Circle => half_w.min(half_h),
-        ShapeKind::RoundedRect => shape.corner_radius.min(half_w.min(half_h)),
+        ShapeKind::RoundedRect | ShapeKind::Hexagon => shape.corner_radius.min(half_w.min(half_h)),
+        ShapeKind::Ellipse => 0.0,
     };
     let mut quad = if shape.shadow_strength > 0.0 {
         QuadInstance::sdf_shadowed(
@@ -2677,6 +3498,11 @@ fn shape_quad(transform: &Transform, shape: &ShapeSdf) -> QuadInstance {
             shape.z_layer,
         )
     };
+    if shape.shape == ShapeKind::Ellipse {
+        quad.set_sdf_shape(mp_render_2d::QUAD_SDF_SHAPE_ELLIPSE);
+    } else if shape.shape == ShapeKind::Hexagon {
+        quad.set_sdf_shape(mp_render_2d::QUAD_SDF_SHAPE_HEXAGON);
+    }
     if let Some(rect) = shape.clip_rect {
         quad.set_clip_rect(Some(rect));
     }
@@ -3152,6 +3978,7 @@ mod tests {
                     x: 100.0,
                     y: 200.0,
                     zoom: 2.5,
+                    pixel_perfect: false,
                 }),
                 ..Components::default()
             },
@@ -3320,6 +4147,7 @@ mod tests {
                             z_layer: 0.0,
                             max_width: None,
                             align: TextAlign::Left,
+                            dynamic: false,
                         }),
                         ..Components::default()
                     },
@@ -3338,6 +4166,7 @@ mod tests {
                             z_layer: 0.0,
                             max_width: None,
                             align: TextAlign::Left,
+                            dynamic: false,
                         }),
                         ..Components::default()
                     },
@@ -3428,6 +4257,9 @@ mod tests {
             [1.0; 4],
             1,
             0.0,
+            false,
+            0,
+            [0.0; 4],
         );
         assert_eq!(out[0].uv_min_max, [0.9, 0.2, 0.1, 0.8]);
     }
@@ -3487,6 +4319,7 @@ mod tests {
                     width: 64,
                     height: 64,
                     frames,
+                    filter: Default::default(),
                 },
                 texture_slot_id: 1,
             },

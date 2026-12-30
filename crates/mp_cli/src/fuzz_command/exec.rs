@@ -17,11 +17,18 @@ fn ev(tick: u64, x: f32, y: f32, phase: TouchPhase) -> InputEvent {
     InputEvent {
         tick,
         target: None,
+        target_name: None,
         x,
         y,
         phase,
         pointer_id: 0,
         timestamp_us: None,
+        key: None,
+        pad: None,
+        button: None,
+        pressed: None,
+        axis: None,
+        value: None,
     }
 }
 
@@ -133,7 +140,7 @@ pub(super) fn run_with_detectors(
             } else {
                 0
             };
-            if modal_stall >= max_modal_stall {
+            if max_modal_stall > 0 && modal_stall >= max_modal_stall {
                 return Some(FuzzFault {
                     kind: FuzzFaultKind::StuckModal,
                     tick: t,

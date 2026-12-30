@@ -26,5 +26,9 @@ mod playtest;
 mod query;
 #[cfg(not(target_os = "android"))]
 mod shots;
+#[cfg(not(target_os = "android"))]
+mod snap_app;
 
 pub use mp_runtime::{FixedStage, GameApp, GamePlugin};
+#[cfg(not(target_os = "android"))]
+pub use snap_app::snap_app;

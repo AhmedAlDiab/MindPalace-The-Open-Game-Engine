@@ -84,7 +84,7 @@ struct Artifact {
 ///
 /// A struct keeps the flag plumbing out of the command signature: every new
 /// build switch would otherwise add another positional bool.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AndroidBuildOptions {
     pub abi: crate::build_inputs::Abi,
     /// `--release`.
@@ -95,6 +95,10 @@ pub struct AndroidBuildOptions {
     pub aab: bool,
     /// `--allow-debug-signing`: accept the debug keystore for a release build.
     pub allow_debug_signing: bool,
+    /// `--low-memory`: cap Gradle heap at `1g` and set `CARGO_BUILD_JOBS=1`.
+    pub low_memory: bool,
+    /// `--gradle-heap <SIZE>`: explicit `-Xmx<SIZE>` (`512m..=8g`).
+    pub gradle_heap: Option<String>,
     /// `--json`.
     pub json: bool,
 }
@@ -118,6 +122,9 @@ pub fn cmd_build_android(
 
     let aab = options.aab;
     let allow_debug_signing = options.allow_debug_signing;
+    let low_memory = options.low_memory;
+    let gradle_jvm_arg =
+        crate::android_heap::resolve_gradle_jvm_arg(low_memory, options.gradle_heap.as_deref())?;
     let json_output = options.json;
 
     let (root, manifest) = Manifest::find(path)?;
@@ -138,14 +145,17 @@ pub fn cmd_build_android(
     let signing = crate::signing::detect(&root);
     let report_failure = |class, message: String| {
         if json_output {
-            crate::print_json(&build_failure_json(
-                class,
-                &message,
-                &feature_list,
-                release,
-                signing.as_str(),
-                &manifest,
-            ));
+            crate::print_json_with(
+                &build_failure_json(
+                    class,
+                    &message,
+                    &feature_list,
+                    release,
+                    signing.as_str(),
+                    &manifest,
+                ),
+                false,
+            );
         }
         CliError::toolchain(message).reported_if(json_output)
     };
@@ -259,6 +269,9 @@ pub fn cmd_build_android(
     if allow_debug_signing {
         args.push("-PmpAllowDebugSigning=true".to_owned());
     }
+    if let Some(jvm_arg) = gradle_jvm_arg {
+        args.push(jvm_arg);
+    }
     // Only forward an id the manifest actually declares; the Gradle shell keeps
     // its sample default for standalone debug builds.
     for (property, value) in [
@@ -292,15 +305,27 @@ pub fn cmd_build_android(
         clear_output_dir(dir)?;
     }
     let invoke_gradle = |args: &[String]| -> Result<(), CliError> {
-        let status = run_gradle(&gradle, &android_dir, &validated_ndk, args, json_output)
-            .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
+        let status = run_gradle(
+            &gradle,
+            &android_dir,
+            &validated_ndk,
+            args,
+            low_memory,
+            json_output,
+        )
+        .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
         if status.success() {
             return Ok(());
         }
         let task = args.last().map(String::as_str).unwrap_or_default();
         let message = format!("Gradle {task} failed with exit code {:?}", status.code());
         let class = if task == ":app:verifyApk" {
-            verify_apk_failure_class()
+            match verify_apk_failure_class() {
+                Ok(class) => class,
+                Err(error) => {
+                    return Err(report_failure(ErrorClass::Gradle, error.message));
+                }
+            }
         } else {
             ErrorClass::Gradle
         };
@@ -376,19 +401,22 @@ pub fn cmd_build_android(
                     .to_owned();
             if json_output {
                 eprintln!("mp: {message}");
-                print_json(&json!({
-                    "ok": false,
-                    "exit_code": 4,
-                    "error": message,
-                    "error_class": ErrorClass::AlignmentGate.as_str(),
-                    "hint": ErrorClass::AlignmentGate.hint(),
-                    "features": feature_list,
-                    "release": release,
-                    "release_signing": signing.as_str(),
-                    "artifacts": artifacts_json(&artifacts),
-                    "16kb": sixteen_kb,
-                    "size_gate": size_gate,
-                }));
+                crate::print_json_with(
+                    &json!({
+                        "ok": false,
+                        "exit_code": 4,
+                        "error": message,
+                        "error_class": ErrorClass::AlignmentGate.as_str(),
+                        "hint": ErrorClass::AlignmentGate.hint(),
+                        "features": feature_list,
+                        "release": release,
+                        "release_signing": signing.as_str(),
+                        "artifacts": artifacts_json(&artifacts),
+                        "16kb": sixteen_kb,
+                        "size_gate": size_gate,
+                    }),
+                    false,
+                );
             } else {
                 eprintln!("mp: {message}");
             }
@@ -410,19 +438,22 @@ pub fn cmd_build_android(
             ),
         };
         if json_output {
-            print_json(&json!({
-                "ok": false,
-                "exit_code": 4,
-                "error": message,
-                "error_class": ErrorClass::SizeGate.as_str(),
-                "hint": hint,
-                "features": feature_list,
-                "release": release,
-                "release_signing": signing.as_str(),
-                "artifacts": artifacts_json(&artifacts),
-                "16kb": sixteen_kb,
-                "size_gate": size_gate,
-            }));
+            crate::print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": 4,
+                    "error": message,
+                    "error_class": ErrorClass::SizeGate.as_str(),
+                    "hint": hint,
+                    "features": feature_list,
+                    "release": release,
+                    "release_signing": signing.as_str(),
+                    "artifacts": artifacts_json(&artifacts),
+                    "16kb": sixteen_kb,
+                    "size_gate": size_gate,
+                }),
+                false,
+            );
         }
         return Err(CliError::toolchain(message).reported_if(json_output));
     }
@@ -447,33 +478,36 @@ pub fn cmd_build_android(
         .or_else(|| primary("apk", None));
         let aab_artifact = primary("aab", None);
         let symbols_artifact = primary("symbols", None);
-        print_json(&json!({
-            "ok": true,
-            "exit_code": 0,
-            "command": "build android",
-            "features": feature_list,
-            "base": is_base,
-            "release": release,
-            "release_signing": signing.as_str(),
-            "apk": apk,
-            "aab": aab,
-            "apk_path": apk_artifact.map(|a| a.path.display().to_string()),
-            "apk_bytes": apk_artifact.map(|a| a.bytes),
-            "aab_path": aab_artifact.map(|a| a.path.display().to_string()),
-            "aab_bytes": aab_artifact.map(|a| a.bytes),
-            "symbols_path": symbols_artifact.map(|a| a.path.display().to_string()),
-            "symbols_bytes": symbols_artifact.map(|a| a.bytes),
-            "version_code": manifest.android.version_code,
-            "version_name": manifest.android.version_name,
-            "artifacts": artifacts_json(&artifacts),
-            "16kb": sixteen_kb,
-            "size_gate": size_gate,
-            "size_gate_thresholds": {
-                "decimal_bytes": SIZE_CEILING_BYTES,
-                "mib_bytes": SIZE_CEILING_MIB,
-                "note": "enforced only on base (default = []) release arm64-v8a APK (or AAB); x86_64-only APK is exempt",
-            },
-        }));
+        crate::print_json_with(
+            &json!({
+                "ok": true,
+                "exit_code": 0,
+                "command": "build android",
+                "features": feature_list,
+                "base": is_base,
+                "release": release,
+                "release_signing": signing.as_str(),
+                "apk": apk,
+                "aab": aab,
+                "apk_path": apk_artifact.map(|a| a.path.display().to_string()),
+                "apk_bytes": apk_artifact.map(|a| a.bytes),
+                "aab_path": aab_artifact.map(|a| a.path.display().to_string()),
+                "aab_bytes": aab_artifact.map(|a| a.bytes),
+                "symbols_path": symbols_artifact.map(|a| a.path.display().to_string()),
+                "symbols_bytes": symbols_artifact.map(|a| a.bytes),
+                "version_code": manifest.android.version_code,
+                "version_name": manifest.android.version_name,
+                "artifacts": artifacts_json(&artifacts),
+                "16kb": sixteen_kb,
+                "size_gate": size_gate,
+                "size_gate_thresholds": {
+                    "decimal_bytes": SIZE_CEILING_BYTES,
+                    "mib_bytes": SIZE_CEILING_MIB,
+                    "note": "enforced only on base (default = []) release arm64-v8a APK (or AAB); x86_64-only APK is exempt",
+                },
+            }),
+            false,
+        );
     } else {
         for artifact in &artifacts {
             println!(
@@ -536,11 +570,20 @@ fn verify_16kb_failure_class(message: &str) -> ErrorClass {
     }
 }
 
-fn verify_apk_failure_class() -> ErrorClass {
+fn read_gradle_log(path: &Path) -> Result<String, CliError> {
+    fs::read_to_string(path).map_err(|error| {
+        CliError::toolchain(format!(
+            "failed to read Gradle build log {}: {error}",
+            path.display()
+        ))
+    })
+}
+
+fn verify_apk_failure_class() -> Result<ErrorClass, CliError> {
     let Some(path) = crate::build_log::take() else {
-        return ErrorClass::Gradle;
+        return Ok(ErrorClass::Gradle);
     };
-    let log = fs::read_to_string(&path).unwrap_or_default();
+    let log = read_gradle_log(&path)?;
     crate::build_log::remember(path);
     // The log also includes prerequisite tasks, transfer sizes and cache limits.
     // Match the verifier's diagnostics, not an earlier task banner plus a size.
@@ -556,13 +599,13 @@ fn verify_apk_failure_class() -> ErrorClass {
         .lines()
         .any(|line| line.contains("mp-verify: toolchain"))
     {
-        return ErrorClass::Toolchain;
+        return Ok(ErrorClass::Toolchain);
     }
     if log
         .lines()
         .any(|line| line.contains("mp-verify: alignment"))
     {
-        return ErrorClass::AlignmentGate;
+        return Ok(ErrorClass::AlignmentGate);
     }
     if log.lines().any(|line| {
         line.contains("mp-verify: structural")
@@ -571,9 +614,9 @@ fn verify_apk_failure_class() -> ErrorClass {
                 && line.contains("truncat")
                 && (line.contains(".so:") || line.contains("ELF") || line.contains("verifyApk:")))
     }) {
-        ErrorClass::AlignmentGate
+        Ok(ErrorClass::AlignmentGate)
     } else {
-        ErrorClass::Gradle
+        Ok(ErrorClass::Gradle)
     }
 }
 
@@ -699,6 +742,7 @@ fn run_gradle(
     android_dir: &Path,
     ndk: &Path,
     args: &[String],
+    low_memory: bool,
     json_output: bool,
 ) -> Result<std::process::ExitStatus, CliError> {
     // The APK and AAB run separately; a launch failure must not show a log
@@ -727,6 +771,9 @@ fn run_gradle(
     }
     if std::env::var_os("ANDROID_NDK_ROOT").is_none() {
         command.env("ANDROID_NDK_ROOT", ndk);
+    }
+    if low_memory {
+        command.env("CARGO_BUILD_JOBS", "1");
     }
     if json_output {
         // Quiet mode: capture both streams to an exclusive log; nothing is
@@ -1123,33 +1170,14 @@ fn visit_packaged_libraries(
         let mut missing = split.map_or_else(|| abis.to_vec(), |abi| vec![abi]);
         let stage = ZipStage::open(path, artifact.kind)?;
         for (index, entry) in stage.names.split_terminator('\0').enumerate() {
-            let (module, relative) = if split.is_some() {
-                ("base", entry)
-            } else if let Some(parts) = entry.split_once('/') {
-                parts
-            } else {
+            let Some((module, abi, name)) = parse_native_split_entry(entry, split, path)? else {
                 continue;
             };
-            let Some(native) = relative.strip_prefix("lib/") else {
-                continue;
-            };
-            let (abi, name) = native.split_once('/').unwrap_or_default();
-            if module.is_empty()
-                || abi.is_empty()
-                || name.is_empty()
-                || name.contains('/')
-                || split.is_some_and(|want| want != abi)
-            {
-                return Err(CliError::toolchain(format!(
-                    "invalid or ambiguous native entry {}!{entry}",
-                    path.display()
-                )));
-            }
             if module == "base" && name == expected {
                 missing.retain(|want| *want != abi);
             }
             let label = format!("{}!{entry}", path.display());
-            inspect(abi, &label, &stage.dir.join(format!("{index}.so")))?;
+            inspect(&abi, &label, &stage.dir.join(format!("{index}.so")))?;
         }
         if let Some(abi) = missing.first() {
             return Err(CliError::toolchain(format!(
@@ -1168,6 +1196,46 @@ fn visit_packaged_libraries(
         return Err(CliError::toolchain("missing release bundle"));
     }
     Ok(())
+}
+
+fn parse_native_split_entry(
+    entry: &str,
+    split: Option<&str>,
+    path: &Path,
+) -> Result<Option<(String, String, String)>, CliError> {
+    let (module, relative) = if split.is_some() {
+        ("base", entry)
+    } else if let Some(parts) = entry.split_once('/') {
+        parts
+    } else if entry.contains(".so") {
+        return Err(CliError::toolchain(format!(
+            "invalid or ambiguous native entry {}!{entry}",
+            path.display()
+        )));
+    } else {
+        return Ok(None);
+    };
+    let Some(native) = relative.strip_prefix("lib/") else {
+        return Ok(None);
+    };
+    let Some((abi, name)) = native.split_once('/') else {
+        return Err(CliError::toolchain(format!(
+            "invalid or ambiguous native entry {}!{entry}",
+            path.display()
+        )));
+    };
+    if module.is_empty()
+        || abi.is_empty()
+        || name.is_empty()
+        || name.contains('/')
+        || split.is_some_and(|want| want != abi)
+    {
+        return Err(CliError::toolchain(format!(
+            "invalid or ambiguous native entry {}!{entry}",
+            path.display()
+        )));
+    }
+    Ok(Some((module.to_owned(), abi.to_owned(), name.to_owned())))
 }
 
 /// LOAD segments must align to a power-of-two multiple of `0x4000`, and every
@@ -1443,13 +1511,6 @@ fn size_gate_report(
     )
 }
 
-fn print_json(value: &Value) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(value).expect("JSON values are serialisable")
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1679,7 +1740,7 @@ mod tests {
         let classify = |log: &str| {
             fs::write(&log_path, log).unwrap();
             crate::build_log::remember(log_path.clone());
-            let class = verify_apk_failure_class();
+            let class = verify_apk_failure_class().unwrap();
             assert_eq!(crate::build_log::take().as_ref(), Some(&log_path));
             class
         };

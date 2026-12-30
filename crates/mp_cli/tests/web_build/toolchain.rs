@@ -108,6 +108,9 @@ fn build_web_publishes_contract_bundle_and_reports_metrics() {
     let html = String::from_utf8(files["index.html"].clone()).expect("index utf8");
     for needle in [
         "mindpalace-canvas",
+        "id=\"mp-loading\"",
+        "role=\"status\"",
+        "aria-live=\"polite\"",
         "<script type=\"module\">",
         "await import('./web_demo.js')",
         "try {",
@@ -122,6 +125,10 @@ fn build_web_publishes_contract_bundle_and_reports_metrics() {
             "index.html missing {needle:?}: {html}"
         );
     }
+    assert!(
+        !html.contains("http://") && !html.contains("https://"),
+        "index.html must not contain external URLs: {html}"
+    );
     let manifest: serde_json::Value =
         serde_json::from_slice(&files["mp_web.json"]).expect("mp_web.json parses");
     assert_eq!(manifest["format"], 1);
@@ -266,6 +273,13 @@ fn doctor_web_success_with_fake_toolchain() {
     assert_eq!(value["wasm_bindgen"]["version"], "0.2.130");
     assert_eq!(value["wasm_bindgen"]["required"], "0.2.130");
     assert_eq!(value["wasm_bindgen"]["matches"], true);
+    assert!(
+        matches!(
+            value["web_scripting"]["status"].as_str(),
+            Some("ok" | "optional_missing")
+        ),
+        "unexpected web_scripting.status: {value}"
+    );
     assert_eq!(value["project"]["ok"], true);
     assert_eq!(value["project"]["asset_count"], 2);
     assert_eq!(value["warnings"], serde_json::json!([]), "{value}");
@@ -422,6 +436,32 @@ fn build_web_validate_only_accepts_valid_and_rejects_bad_bundles() {
     );
     assert_eq!(evil.status.code(), Some(3));
 
+    // Passing a project root (mindpalace.toml, no index.html) gives an explicit dist/web hint.
+    let proj_root = temp.join("proj-root");
+    write_file(
+        &proj_root.join("mindpalace.toml"),
+        "[project]\nname = \"x\"\n",
+    );
+    let root_err = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            proj_root.to_str().unwrap(),
+            "--validate-only",
+            "--json",
+        ],
+        &[],
+    );
+    assert_eq!(root_err.status.code(), Some(2));
+    let root_json = stdout_json(&root_err);
+    assert!(
+        root_json["errors"][0]
+            .as_str()
+            .is_some_and(|msg| msg.contains("dist/web")),
+        "expected dist/web hint: {root_json}"
+    );
+
     // Restore valid HTML, then remove wasm entrypoint -> exit 3.
     write_file(&bundle.join("index.html"), valid_html);
     fs::remove_file(bundle.join("demo_bg.wasm")).unwrap();
@@ -543,4 +583,117 @@ fn build_web_validate_only_accepts_valid_and_rejects_bad_bundles() {
         &[],
     );
     assert_eq!(bad_dir.status.code(), Some(2));
+}
+
+#[test]
+fn build_web_defaults_to_web_profile_and_honors_explicit_overrides() {
+    let temp = TempDir::new();
+    let project = temp.join("project");
+    base_project(&project);
+    let cargo_toml = project.join("Cargo.toml");
+    let mut text = fs::read_to_string(&cargo_toml).unwrap();
+    text.push_str("\n[profile.web]\ninherits = \"release\"\nopt-level = \"s\"\n");
+    write_file(&cargo_toml, &text);
+
+    let bin = temp.join("bin");
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
+    let cargo_log = temp.join("cargo-args.txt");
+    let envs = vec![
+        ("PATH", path_with(&bin)),
+        ("MP_TEST_CARGO_ARGS", cargo_log.as_os_str().to_os_string()),
+    ];
+
+    // 1. Default with [profile.web] -> --profile web
+    let default_out = run_mp(
+        None,
+        &["build", "web", project.to_str().unwrap(), "--json"],
+        &envs,
+    );
+    assert_eq!(default_out.status.code(), Some(0));
+    assert_eq!(stdout_json(&default_out)["profile"], "web");
+    let args = fs::read_to_string(&cargo_log).unwrap();
+    assert!(args.contains("--profile\nweb\n"), "{args:?}");
+
+    // 2. Explicit --release overrides [profile.web]
+    let rel_out = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--release",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(rel_out.status.code(), Some(0));
+    assert_eq!(stdout_json(&rel_out)["profile"], "release");
+    let args = fs::read_to_string(&cargo_log).unwrap();
+    assert!(args.lines().any(|l| l == "--release"), "{args:?}");
+
+    // 3. Explicit --debug overrides [profile.web]
+    let dbg_out = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--debug",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(dbg_out.status.code(), Some(0));
+    assert_eq!(stdout_json(&dbg_out)["profile"], "dev");
+    let args = fs::read_to_string(&cargo_log).unwrap();
+    assert!(
+        !args.contains("--profile") && !args.contains("--release"),
+        "{args:?}"
+    );
+
+    // 4. Conflicting --debug --release and --validate-only --debug -> exit 1
+    let both = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--debug",
+            "--release",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(both.status.code(), Some(1));
+    let val_dbg = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--validate-only",
+            "--debug",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(val_dbg.status.code(), Some(1));
+}
+
+#[test]
+fn mp_web_readme_starter_scene_validates() {
+    let readme = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("mp_web/README.md");
+    let text = fs::read_to_string(readme).expect("read mp_web/README.md");
+    let (_, after) = text
+        .split_once("`scenes/main.scene.json`:\n\n```json\n")
+        .expect("starter scene snippet");
+    let (snippet, _) = after.split_once("\n```").expect("closing fence");
+    let scene = mp_schema::validate_scene("scenes/main.scene.json", snippet)
+        .expect("starter scene snippet must validate");
+    assert_eq!(scene.version, 1);
+    assert_eq!(scene.root_entities.len(), 1);
 }

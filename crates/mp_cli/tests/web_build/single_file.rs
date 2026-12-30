@@ -313,3 +313,56 @@ fn main() {
     assert_eq!(url_res.status.code(), Some(4));
     assert_eq!(stdout_json(&url_res)["error_class"], "publish");
 }
+
+#[test]
+fn web_build_no_shell_omits_index_html_and_emits_wasm_js_manifest() {
+    let temp = TempDir::new();
+    let project = temp.join("proj");
+    let out_dir = temp.join("out_no_shell");
+    base_project(&project);
+    let bin = temp.join("bin");
+    write_tool(&bin, "cargo", FAKE_CARGO_OK);
+    write_tool(&bin, "wasm-bindgen", FAKE_BINDGEN_OK);
+    let envs = [("PATH", path_with(&bin))];
+
+    let res = run_mp(
+        None,
+        &[
+            "build",
+            "web",
+            project.to_str().unwrap(),
+            "--out",
+            out_dir.to_str().unwrap(),
+            "--no-shell",
+            "--json",
+        ],
+        &envs,
+    );
+    assert_eq!(
+        res.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&res.stdout),
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let json = stdout_json(&res);
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["shell"], false);
+    assert!(!out_dir.join("index.html").exists());
+    assert!(out_dir.join("mp_web.json").is_file());
+    assert!(
+        out_dir.join("demo_bg.wasm").is_file()
+            || out_dir
+                .read_dir()
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().ends_with(".wasm"))
+    );
+    assert!(
+        out_dir
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".js"))
+    );
+}

@@ -296,3 +296,18 @@ exit 7
         assert_eq!(fs::read_dir(&temp).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn single_file_check_and_empty_dir_guard() {
+    let stage = Stage::create().unwrap();
+    let single = stage.0.join("solo.luau");
+    fs::write(&single, "--!strict\nreturn {}\n").unwrap();
+    let (code, stage_json, _luau) =
+        super::run_script_single_file_with_options(&single, &stage.0, false, false);
+    assert_eq!(code, 0, "{stage_json}");
+    assert_eq!(stage_json["files_checked"], 1, "{stage_json}");
+
+    let empty = Stage::create().unwrap();
+    let code_empty = super::run_cli(&empty.0, false, false, false).unwrap();
+    assert_eq!(code_empty, 1);
+}

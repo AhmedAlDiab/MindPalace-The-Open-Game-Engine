@@ -60,6 +60,47 @@ pub const DEFAULT_PROFILES: [MatrixProfile; 4] = [
     },
 ];
 
+/// Default landscape profiles (`16:9`, `20:9`, font scale `1.12`, and banner safe area).
+pub const LANDSCAPE_PROFILES: [MatrixProfile; 4] = [
+    MatrixProfile {
+        name: "phone_16_9",
+        width: 1920,
+        height: 1080,
+        font_scale_mult: 1.0,
+        banner_height_px: 0,
+    },
+    MatrixProfile {
+        name: "phone_20_9",
+        width: 2400,
+        height: 1080,
+        font_scale_mult: 1.0,
+        banner_height_px: 0,
+    },
+    MatrixProfile {
+        name: "phone_20_9_scale_112",
+        width: 2400,
+        height: 1080,
+        font_scale_mult: 1.12,
+        banner_height_px: 0,
+    },
+    MatrixProfile {
+        name: "phone_20_9_banner_150",
+        width: 2400,
+        height: 1080,
+        font_scale_mult: 1.0,
+        banner_height_px: BANNER_HEIGHT_PX,
+    },
+];
+
+/// Select the matrix audit profiles for the given manifest orientation.
+pub fn profiles_for_orientation(orientation: &str) -> &'static [MatrixProfile; 4] {
+    if orientation == "landscape" {
+        &LANDSCAPE_PROFILES
+    } else {
+        &DEFAULT_PROFILES
+    }
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 /// Matrix violation.
 pub struct MatrixViolation {
@@ -151,7 +192,7 @@ pub fn collect_matrix_violations(
     banner_canvas_h: f32,
 ) -> Vec<MatrixViolation> {
     let mut out = Vec::new();
-    let px_per_dp = profile.width as f32 / 360.0;
+    let px_per_dp = profile.width.min(profile.height) as f32 / 360.0;
     let banner_top = canvas_f[1] - banner_canvas_h;
     let mut leaf_boxes: Vec<(&str, [f32; 4])> = Vec::new();
 

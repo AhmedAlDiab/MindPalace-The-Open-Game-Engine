@@ -19,16 +19,16 @@ scenes, Rust, or Luau, then use the same `mp` commands, JSON reports,
 structured exit codes `0`–`5`, and repair hints; replay ten seconds of gameplay
 after a change and check the result without opening a window.
 
-**v0.20.0** is the current workspace version (`mp --version` reports `0.20.0`).
+**v0.21.0** is the current workspace version (`mp --version` reports `0.21.0`).
 
-[Getting started](docs/GETTING_STARTED.md) · [Agent quick reference](llms.txt) · [Game development guide](docs/GAME_DEV_GUIDE.md)
+[Quickstart](docs/QUICKSTART.md) · [Getting started](docs/GETTING_STARTED.md) · [Agent quick reference](llms.txt) · [Game development guide](docs/GAME_DEV_GUIDE.md)
 
 | Obsidian Sanctum · 3D Action | Lantern Harbor · 2D RPG | Aegis Protocol · Isometric 3D |
 |:---:|:---:|:---:|
 | <img src="docs/images/obsidian-sanctum.png" width="280" alt="Obsidian Sanctum: a dark stone courtyard lit by warm braziers and a glowing cyan obelisk with 4x MSAA, CSM shadows, 12 point lights, and a 2D hybrid HUD" /> | <img src="docs/images/lantern-harbor.png" width="280" alt="Lantern Harbor: a twilight harbor scene with custom WGSL water reflections, lantern glow, particles, catenary lantern ropes, and a cozy-RPG SDF HUD" /> | <img src="docs/images/aegis-protocol.png" width="280" alt="Aegis Protocol: an isometric orthographic 3D mech tactics battle with CSM shadows, tactical holographic grid, plasma targeting arc, and projected 3D-to-2D HUD" /> |
 | `4x MSAA` · CSM · 12 Lights · Hybrid HUD | Custom WGSL Water & Glow · Particles · SDF UI | Orthographic `Camera3D` · Projected 3D→2D HUD |
 
-All three `1280×720` screenshots are **100% live engine captures rendered directly by MindPalace v0.20.0** (reproduce with `cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum`, `showcase_lantern_harbor`, or `showcase_aegis_protocol`).
+All three `1280×720` screenshots are **100% live engine captures rendered directly by MindPalace v0.21.0** (reproduce with `cargo run --release --locked -p m4_hybrid_3d --example showcase_obsidian_sanctum`, `showcase_lantern_harbor`, or `showcase_aegis_protocol`).
 
 ## Quickstart: verify Star Sweeper
 
@@ -184,7 +184,7 @@ raw documentation bytes.
 - [Getting started](docs/GETTING_STARTED.md) · [Game development guide](docs/GAME_DEV_GUIDE.md) · [Android and monetization](docs/ANDROID_AND_MONETIZATION.md). APK builds run `:app:verifyApk` and support single-ABI releases; AABs require `--abi all`.
 - [Agent workflow](docs/AI_AGENT_WORKFLOW.md) · [CLI reference](docs/CLI_REFERENCE.md) · [llms.txt](llms.txt). Skill pack v33 has identity `e358374612ad2af9`. Run `mp doctor --api-diff --json` in a project to check compatibility.
 - For Luau `mp.*` callbacks, start with `references/rust-api.md` in the generated pack or the [game development guide](docs/GAME_DEV_GUIDE.md). `mp capabilities --json` lists CLI commands, not script functions.
-- [Architecture](docs/ARCHITECTURE.md) · [3D status (M12.1)](docs/ARCHITECTURE.md#3d-status-m121) · [Benchmarks](BENCHMARKS.md). See how `CameraView::fit_design` centers the design space and how the HUD overlays the 3D pass.
+- [Architecture](docs/ARCHITECTURE.md) · [3D status (M12.1)](docs/ARCHITECTURE.md#3d-status-m121) · [Safety](docs/SAFETY.md) · [Benchmarks](BENCHMARKS.md). See how `CameraView::fit_design` centers the design space and how the HUD overlays the 3D pass.
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## License

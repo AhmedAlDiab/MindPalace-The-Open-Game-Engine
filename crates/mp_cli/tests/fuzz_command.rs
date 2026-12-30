@@ -215,3 +215,29 @@ fn replay_back_ticks_delivers_back_press_to_simulation() {
     mp_runtime::replay::run_replay(&mut app, Some(script), 5);
     assert_eq!(app.storage().get("back_tick"), Some(b"3".as_slice()));
 }
+
+#[test]
+fn fuzz_zero_max_modal_stall_disables_stuck_modal_detection() {
+    let dir = fixture_dir("modal-disabled");
+    let scene = dir.join("scene.json");
+    std::fs::write(&scene, stuck_modal_scene()).unwrap();
+    let out = Command::new(mp())
+        .args([
+            "fuzz",
+            scene.to_str().unwrap(),
+            "--ticks",
+            "20",
+            "--seed",
+            "42",
+            "--max-modal-stall",
+            "0",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    let json = parse_json(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{json}");
+    assert_eq!(json["ok"], true);
+    assert!(json["fault"].is_null());
+    std::fs::remove_dir_all(dir).unwrap();
+}

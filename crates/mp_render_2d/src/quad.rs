@@ -39,6 +39,10 @@ pub const QUAD_SDF_SHAPE_ARC: u32 = 2;
 /// half length and cap radius; the model matrix is padded by any glow feather,
 /// so `params.y` stays `0` and the halo fits inside the quad.
 pub const QUAD_SDF_SHAPE_CAPSULE: u32 = 3;
+/// Analytical ellipse SDF shape using `uv_min_max.xy` as half axes `[rx, ry]`.
+pub const QUAD_SDF_SHAPE_ELLIPSE: u32 = 4;
+/// Analytical regular hexagon SDF shape using `min(uv_min_max.x, uv_min_max.y)` as inradius.
+pub const QUAD_SDF_SHAPE_HEXAGON: u32 = 5;
 
 /// Backwards-compatible alias used by the M1 scene path.
 pub const QUAD_FLAG_SDF: u32 = QUAD_MODE_SDF;
@@ -106,6 +110,39 @@ impl QuadInstance {
     /// Read the per-batch blend mode stored in `flags[3]` bits `2..4`.
     pub fn blend_mode(&self) -> crate::blend::BlendMode2D {
         crate::blend::BlendMode2D::from_bits(self.flags[3] >> 2)
+    }
+
+    /// Set the SDF sub-shape selector in `flags[2]` (only meaningful for [`QUAD_MODE_SDF`]).
+    pub fn set_sdf_shape(&mut self, kind: u32) {
+        self.flags[2] = kind;
+    }
+
+    /// Set the sprite hit-flash tint `[r, g, b, mix]` stored in `border_color`
+    /// (unused by [`QUAD_MODE_SPRITE`]).
+    pub fn set_flash_color(&mut self, color: [f32; 4]) {
+        self.border_color = color;
+    }
+
+    /// Set the intra-layer `depth_hint` sort key in `flags[2]` for non-SDF quads.
+    pub fn set_depth_hint(&mut self, hint: i32) {
+        if self.flags[0] != QUAD_MODE_SDF {
+            self.flags[2] = hint as u32;
+        }
+    }
+
+    /// Return a copy with an explicit intra-layer `depth_hint` sort key.
+    pub fn with_depth_hint(mut self, hint: i32) -> Self {
+        self.set_depth_hint(hint);
+        self
+    }
+
+    /// Read the intra-layer `depth_hint` sort key (`0` for SDF quads).
+    pub fn depth_hint(&self) -> i32 {
+        if self.flags[0] == QUAD_MODE_SDF {
+            0
+        } else {
+            self.flags[2] as i32
+        }
     }
     /// Build a centred SDF shape. `half_extent` is in canvas pixels; colours
     /// are straight-alpha linear RGBA.

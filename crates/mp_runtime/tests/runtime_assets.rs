@@ -51,8 +51,9 @@ fn initial_metadata_releases_plugin_only_slots_and_keeps_survivors() {
         &Preload,
     )
     .unwrap();
-    assert_eq!(live_slots(&app), [2]);
-    assert_eq!(app.load_atlas("../assets/a.json").unwrap(), 1);
+    assert_eq!(live_slots(&app), [1, 2]);
+    assert!(app.first_font().is_some());
+    assert_eq!(app.load_atlas("../assets/a.json").unwrap(), 3);
     assert_eq!(app.load_atlas("../assets/d.json").unwrap(), 2);
 }
 

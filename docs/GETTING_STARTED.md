@@ -37,6 +37,8 @@ needs `mesa-vulkan-drivers`.
 
 For standalone installation without cloning the engine, use `scripts/install.sh`
 (POSIX), `scripts/install.ps1` (Windows), or `cargo install mindpalace-cli --locked`.
+Prebuilt Linux `x86_64` `mp` binaries are built on Ubuntu 22.04 and target
+`glibc >= 2.35` (Ubuntu 22.04+, Debian 12+, and modern Linux distributions).
 For an optional faster first CLI build from a checkout, run
 `cargo build --profile fast -p mindpalace-cli --bin mp --locked` and invoke
 `target/fast/mp` directly; it is not auto-installed. The existing
@@ -192,3 +194,19 @@ Then open `http://127.0.0.1:8080/` in a WebGPU- or WebGL2-capable browser.
   Gradle fallback `<sdk.dir>/ndk/28.2.13676358`.
 - **`mp build android` hangs after BUILD SUCCESSFUL.** The CLI already passes
   `--no-daemon` to Gradle; if you invoke `gradlew` manually, do the same.
+
+## Linux Desktop & Headless Prerequisites
+
+On Debian/Ubuntu-based hosts, install the native audio, input, and Vulkan
+libraries plus the Rust formatting/lint components:
+
+```sh
+sudo apt-get install -y libasound2-dev libxkbcommon-x11-0 mesa-vulkan-drivers libvulkan1
+rustup component add rustfmt clippy
+```
+
+For memory-constrained sandboxes (around 2 GB RAM), serialize builds with
+`CARGO_BUILD_JOBS=1` (or `-j 1`), pass `--test-threads=1` to `cargo test`, and
+point `TMPDIR` at a writable directory with enough space for compiler scratch
+files. For headless CI without audio hardware, build the CLI with
+`--no-default-features` to drop ALSA/CPAL dependencies.

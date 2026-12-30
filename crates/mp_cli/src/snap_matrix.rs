@@ -7,8 +7,8 @@ use mp_runtime::GameApp;
 use mp_runtime::ui::{WidgetKind, prepare_ui, styled_ui_for, ui_diagnostics_for};
 use mp_runtime::viewport::{canvas_to_physical_scale, physical_to_canvas_scale};
 use mp_tools::snap_matrix::{
-    DEFAULT_PROFILES, MatrixProfile, MatrixProfileReport, TextAuditInput, WidgetAuditInput,
-    collect_matrix_violations,
+    MatrixProfile, MatrixProfileReport, TextAuditInput, WidgetAuditInput,
+    collect_matrix_violations, profiles_for_orientation,
 };
 use serde_json::json;
 
@@ -53,15 +53,19 @@ pub fn run_matrix(
         return crate::run_compiled(&root, &package, "snap", args);
     }
 
+    let orientation = crate::manifest::Manifest::for_input(scene_path)
+        .map(|m| m.game.orientation)
+        .unwrap_or_else(|_| "portrait".to_owned());
+    let profiles = profiles_for_orientation(&orientation);
     let mut app = crate::load_snap_app(scene_path, tick, seed, date)?;
     let base_safe_area = app.safe_area();
     let canvas = (
         app.scene().canvas.width.max(1),
         app.scene().canvas.height.max(1),
     );
-    let mut reports = Vec::with_capacity(DEFAULT_PROFILES.len());
+    let mut reports = Vec::with_capacity(profiles.len());
     let mut total_violations = 0usize;
-    for profile in DEFAULT_PROFILES {
+    for &profile in profiles {
         let report = evaluate_profile(&mut app, canvas, base_safe_area, profile);
         total_violations += report.violation_count;
         reports.push(report);
@@ -141,6 +145,12 @@ fn evaluate_profile(
         .iter()
         .filter_map(|w| {
             let slot = tree.widgets().slot(w.widget)?;
+            if tree.node_hidden(slot.node)
+                || tree.inside_closed_modal(slot.node)
+                || (slot.kind == WidgetKind::Modal && !tree.widgets().modal_is_open(w.widget))
+            {
+                return None;
+            }
             let target = w
                 .name
                 .clone()
@@ -155,7 +165,10 @@ fn evaluate_profile(
                     slot.kind,
                     WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Slider
                 ),
-                container: matches!(slot.kind, WidgetKind::Modal | WidgetKind::ScrollContainer),
+                container: matches!(
+                    slot.kind,
+                    WidgetKind::Modal | WidgetKind::ScrollContainer | WidgetKind::Panel
+                ),
                 disabled: slot.disabled,
                 has_label: !slot.label.is_empty(),
                 font_px: theme.font_size * theme.font_scale,
@@ -206,5 +219,47 @@ fn evaluate_profile(
         widget_count: diag.widgets.len(),
         violation_count: violations.len(),
         violations,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_tall_panel_does_not_trigger_out_of_bounds() {
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{
+                "version": 1,
+                "name": "panels",
+                "canvas": { "width": 320, "height": 240 },
+                "root_entities": [],
+                "ui": {
+                    "root": {
+                        "type": "stack",
+                        "children": [
+                            { "type": "stack", "name": "panel_a", "fill": [0.2, 0.2, 0.2, 1.0], "height": 120 },
+                            { "type": "stack", "name": "panel_b", "fill": [0.3, 0.2, 0.2, 1.0], "height": 500 }
+                        ]
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let mut app = GameApp::from_scene(scene, 1).unwrap();
+        app.ui_set_visible("panel_b", false);
+        let profile = MatrixProfile {
+            name: "test",
+            width: 320,
+            height: 240,
+            font_scale_mult: 1.0,
+            banner_height_px: 0,
+        };
+        let report = evaluate_profile(&mut app, (320, 240), SafeAreaInsets::ZERO, profile);
+        assert!(
+            !report.violations.iter().any(|v| v.kind == "out_of_bounds"),
+            "hidden panel should not report out_of_bounds: {:?}",
+            report.violations
+        );
     }
 }

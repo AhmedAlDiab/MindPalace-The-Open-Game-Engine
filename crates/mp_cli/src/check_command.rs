@@ -21,6 +21,8 @@ pub(crate) struct Options {
     pub expect: Option<String>,
     pub expect_state: Option<PathBuf>,
     pub skip_snap: bool,
+    pub skip_matrix: bool,
+    pub no_audio: bool,
     pub json: bool,
     pub verbose: bool,
 }
@@ -30,9 +32,39 @@ struct StageResult {
     value: Value,
 }
 
+pub(crate) fn ensure_input_path_exists(path: &Path) -> Result<(), CliError> {
+    if path.exists() {
+        return Ok(());
+    }
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| ".".to_owned());
+    Err(CliError::asset(format!(
+        "path '{}' not found under {cwd}; pass '.' if you are already inside the project directory",
+        path.display()
+    )))
+}
+
 pub(crate) fn run(options: Options) -> Result<u8, CliError> {
+    if let Err(err) = ensure_input_path_exists(&options.path) {
+        if options.json {
+            crate::print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": err.code,
+                    "command": "check",
+                    "error": err.message,
+                }),
+                options.verbose,
+            );
+            return Err(err.reported_if(true));
+        }
+        return Err(err);
+    }
     let mut stages = Vec::new();
     let mut recorded_skips: Vec<&'static str> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     let manifest_root = if options.path.is_file() {
         options.path.parent().unwrap_or(Path::new("."))
     } else {
@@ -55,7 +87,15 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             stages.push(luau_stage);
         }
         if code != 0 {
-            return finish(&options, stages, &recorded_skips, code, None, None);
+            return finish(
+                &options,
+                stages,
+                &recorded_skips,
+                &warnings,
+                code,
+                None,
+                None,
+            );
         }
     }
     if let Some(scope) = cargo_scope(&options.path) {
@@ -77,15 +117,29 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 "toolchain": true,
                 "diagnostics": diagnostics,
             }));
-            return finish(&options, stages, &recorded_skips, 4, None, None);
+            return finish(&options, stages, &recorded_skips, &warnings, 4, None, None);
         }
-        for (name, args) in rust_stages(&scope) {
+        if !scope.is_locked() {
+            warnings.push(
+                "Cargo.lock not found; ran cargo without --locked — run `cargo generate-lockfile` to lock dependencies"
+                    .to_owned(),
+            );
+        }
+        for (name, args) in rust_stages(&scope, options.no_audio) {
             let stage = run_cargo(&scope.root, &args);
             let failed = !stage.ok;
-            stages.push(cargo_stage_json(name, &stage, options.verbose));
+            stages.push(cargo_stage_json(name, &args, &stage, options.verbose));
             if failed {
                 let code = if stage.toolchain { 4 } else { 1 };
-                return finish(&options, stages, &recorded_skips, code, None, None);
+                return finish(
+                    &options,
+                    stages,
+                    &recorded_skips,
+                    &warnings,
+                    code,
+                    None,
+                    None,
+                );
             }
         }
     } else {
@@ -108,6 +162,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             &options,
             stages,
             &recorded_skips,
+            &warnings,
             validate.code_or_validation(),
             None,
             None,
@@ -148,6 +203,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             &options,
             stages,
             &recorded_skips,
+            &warnings,
             sim.code_or_validation(),
             None,
             None,
@@ -193,55 +249,63 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 &options,
                 stages,
                 &recorded_skips,
+                &warnings,
                 snap.code_or_validation(),
                 ui_problems,
                 None,
             );
         }
 
-        let mut matrix_args = vec![
-            "snap".to_owned(),
-            "--json".to_owned(),
-            "--scene".to_owned(),
-            path_arg(&options.path),
-            "--tick".to_owned(),
-            options.ticks.to_string(),
-            "--matrix".to_owned(),
-        ];
-        push_option(
-            &mut matrix_args,
-            "--seed",
-            snap_seed.map(|seed| seed.to_string()),
-        );
-        push_option(&mut matrix_args, "--date", snap_date);
-        let matrix = run_cli_stage("matrix", &matrix_args)?;
-        let violations = matrix.value["violation_count"].as_u64().unwrap_or(0);
-        let matrix_ok = matrix.code == 0 && matrix.value["ok"] == true && violations == 0;
-        let mut matrix_summary = json!({
-            "name": "matrix",
-            "ok": matrix_ok,
-            "profile_count": matrix.value["profile_count"].clone(),
-            "violation_count": violations,
-        });
-        if options.verbose
-            && let Some(profiles) = matrix.value.get("profiles")
-        {
-            matrix_summary["profiles"] = profiles.clone();
-        }
-        if matrix.code != 0 {
-            matrix_summary["exit_code"] = json!(matrix.code);
-        }
-        stages.push(matrix_summary);
-        ui_problems = Some(ui_problems.unwrap_or(0) + violations);
-        if !matrix_ok {
-            return finish(
-                &options,
-                stages,
-                &recorded_skips,
-                matrix.code_or_validation(),
-                ui_problems,
-                None,
+        if options.skip_matrix {
+            recorded_skips.push("matrix");
+            stages
+                .push(json!({"name":"matrix", "skipped":true, "reason":"--skip-matrix requested"}));
+        } else {
+            let mut matrix_args = vec![
+                "snap".to_owned(),
+                "--json".to_owned(),
+                "--scene".to_owned(),
+                path_arg(&options.path),
+                "--tick".to_owned(),
+                options.ticks.to_string(),
+                "--matrix".to_owned(),
+            ];
+            push_option(
+                &mut matrix_args,
+                "--seed",
+                snap_seed.map(|seed| seed.to_string()),
             );
+            push_option(&mut matrix_args, "--date", snap_date);
+            let matrix = run_cli_stage("matrix", &matrix_args)?;
+            let violations = matrix.value["violation_count"].as_u64().unwrap_or(0);
+            let matrix_ok = matrix.code == 0 && matrix.value["ok"] == true && violations == 0;
+            let mut matrix_summary = json!({
+                "name": "matrix",
+                "ok": matrix_ok,
+                "profile_count": matrix.value["profile_count"].clone(),
+                "violation_count": violations,
+            });
+            if options.verbose
+                && let Some(profiles) = matrix.value.get("profiles")
+            {
+                matrix_summary["profiles"] = profiles.clone();
+            }
+            if matrix.code != 0 {
+                matrix_summary["exit_code"] = json!(matrix.code);
+            }
+            stages.push(matrix_summary);
+            ui_problems = Some(ui_problems.unwrap_or(0) + violations);
+            if !matrix_ok {
+                return finish(
+                    &options,
+                    stages,
+                    &recorded_skips,
+                    &warnings,
+                    matrix.code_or_validation(),
+                    ui_problems,
+                    None,
+                );
+            }
         }
     }
 
@@ -264,6 +328,7 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 &options,
                 stages,
                 &recorded_skips,
+                &warnings,
                 crate::EXIT_VALIDATION,
                 ui_problems,
                 None,
@@ -305,16 +370,25 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             &options,
             stages,
             &recorded_skips,
+            &warnings,
             crate::EXIT_DIVERGENCE,
             ui_problems,
             Some("BUDGET_EXCEEDED"),
         );
     }
 
-    finish(&options, stages, &recorded_skips, 0, ui_problems, None)
+    finish(
+        &options,
+        stages,
+        &recorded_skips,
+        &warnings,
+        0,
+        ui_problems,
+        None,
+    )
 }
 
-fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
+fn rust_stages(scope: &CargoScope, no_audio: bool) -> Vec<(&'static str, Vec<String>)> {
     let mut fmt = vec!["fmt".to_owned()];
     if scope.is_package_scoped() {
         scope.add_package_args(&mut fmt);
@@ -325,32 +399,43 @@ fn rust_stages(scope: &CargoScope) -> Vec<(&'static str, Vec<String>)> {
 
     let mut clippy = vec![
         "clippy".to_owned(),
+        "--no-deps".to_owned(),
         "--all-targets".to_owned(),
         "--message-format=json".to_owned(),
     ];
+    if no_audio {
+        clippy.push("--no-default-features".to_owned());
+    }
     scope.add_lock_args(&mut clippy);
     scope.add_package_args(&mut clippy);
     clippy.extend(["--".to_owned(), "-D".to_owned(), "warnings".to_owned()]);
 
     let mut test = vec!["test".to_owned(), "--message-format=json".to_owned()];
+    if no_audio {
+        test.push("--no-default-features".to_owned());
+    }
     scope.add_lock_args(&mut test);
     scope.add_package_args(&mut test);
     test.extend(["--".to_owned(), "--quiet".to_owned()]);
     vec![("fmt", fmt), ("clippy", clippy), ("test", test)]
 }
 
-fn cargo_stage_json(name: &str, stage: &CargoStage, verbose: bool) -> Value {
+fn cargo_stage_json(name: &str, args: &[String], stage: &CargoStage, verbose: bool) -> Value {
     let diagnostics: Vec<Value> = if verbose {
         stage.diagnostics.clone()
     } else {
         stage.diagnostics.iter().take(2).cloned().collect()
     };
-    json!({
+    let mut obj = json!({
         "name":name,
         "ok":stage.ok,
         "toolchain":stage.toolchain,
         "diagnostics":diagnostics,
-    })
+    });
+    if !stage.ok {
+        obj["command"] = json!(format!("cargo {}", args.join(" ")));
+    }
+    obj
 }
 
 fn run_cli_stage(name: &str, args: &[String]) -> Result<StageResult, CliError> {
@@ -448,6 +533,7 @@ fn finish(
     options: &Options,
     stages: Vec<Value>,
     recorded_skips: &[&str],
+    warnings: &[String],
     code: u8,
     ui_problems: Option<u64>,
     error_code: Option<&str>,
@@ -458,6 +544,9 @@ fn finish(
         "stages":stages,
         "ui_problems":ui_problems,
     });
+    if !warnings.is_empty() {
+        report["warnings"] = json!(warnings);
+    }
     if code == 0 {
         crate::stage_guard::assert_skipped_stages_declared(&report, recorded_skips)?;
     }
@@ -472,6 +561,15 @@ fn finish(
         crate::print_json_with(&report, options.verbose);
     } else {
         println!("mp check: {}", if code == 0 { "ok" } else { "failed" });
+        if code != 0 {
+            for stage in &stages {
+                if stage["ok"] == false
+                    && let Some(cmd) = stage.get("command").and_then(Value::as_str)
+                {
+                    eprintln!("mp check: failed command: {cmd}");
+                }
+            }
+        }
     }
     if code == 0 {
         Ok(0)
@@ -482,5 +580,34 @@ fn finish(
             report: None,
             json_emitted: options.json,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rust_tools::TestCounts;
+
+    #[test]
+    fn failed_cargo_stage_includes_exact_invocation_command() {
+        let args = vec![
+            "clippy".to_owned(),
+            "--all-targets".to_owned(),
+            "--locked".to_owned(),
+            "--".to_owned(),
+            "-D".to_owned(),
+            "warnings".to_owned(),
+        ];
+        let stage = CargoStage {
+            ok: false,
+            toolchain: false,
+            counts: TestCounts::default(),
+            diagnostics: Vec::new(),
+        };
+        let value = cargo_stage_json("clippy", &args, &stage, false);
+        assert_eq!(
+            value["command"],
+            "cargo clippy --all-targets --locked -- -D warnings"
+        );
     }
 }

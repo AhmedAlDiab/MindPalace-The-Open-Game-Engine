@@ -5,10 +5,11 @@
 
 use mp_render_2d::ViewportRect;
 use mp_runtime::GameApp;
-use mp_runtime::ui::{UiTree, WidgetKind};
-use mp_schema::{Collider2d, ColliderShape2d, ScreenSpace};
+use mp_runtime::ui::UiTree;
 
 use crate::CliError;
+#[path = "snap_overlay_extra.rs"]
+mod extra;
 
 const COLOR_BOUNDS: [u8; 4] = [0, 229, 255, 255];
 const COLOR_COLLIDER: [u8; 4] = [57, 255, 20, 255];
@@ -23,10 +24,14 @@ pub(crate) struct OverlayLayers {
     pub(crate) bounds: bool,
     pub(crate) colliders: bool,
     pub(crate) ui: bool,
+    pub(crate) grid: bool,
+    pub(crate) ids: bool,
+    pub(crate) pivots: bool,
+    pub(crate) margins: bool,
 }
 
 impl OverlayLayers {
-    /// Parse a comma-separated layer list (`bounds`, `colliders`, `ui`, `all`); unknown exits `1`.
+    /// Parse a comma-separated layer list (`bounds`, `colliders`, `ui`, `grid`, `ids`, `pivots`, `margins`, `all`); unknown exits `1`.
     pub(crate) fn parse(raw: &str) -> Result<Self, CliError> {
         let mut layers = Self::default();
         for part in raw.split(',') {
@@ -34,21 +39,29 @@ impl OverlayLayers {
                 "bounds" => layers.bounds = true,
                 "colliders" => layers.colliders = true,
                 "ui" => layers.ui = true,
+                "grid" => layers.grid = true,
+                "ids" => layers.ids = true,
+                "pivots" => layers.pivots = true,
+                "margins" => layers.margins = true,
                 "all" => {
                     layers = Self {
                         bounds: true,
                         colliders: true,
                         ui: true,
+                        grid: true,
+                        ids: true,
+                        pivots: true,
+                        margins: true,
                     }
                 }
                 "" => {
                     return Err(CliError::validation(format!(
-                        "empty layer name in --debug-overlay `{raw}` (valid: bounds, colliders, ui, all)"
+                        "empty layer name in --debug-overlay `{raw}` (valid: bounds, colliders, ui, grid, ids, pivots, margins, all)"
                     )));
                 }
                 other => {
                     return Err(CliError::validation(format!(
-                        "unknown --debug-overlay layer `{other}` (valid: bounds, colliders, ui, all)"
+                        "unknown --debug-overlay layer `{other}` (valid: bounds, colliders, ui, grid, ids, pivots, margins, all)"
                     )));
                 }
             }
@@ -62,6 +75,10 @@ impl OverlayLayers {
             (self.bounds, "bounds"),
             (self.colliders, "colliders"),
             (self.ui, "ui"),
+            (self.grid, "grid"),
+            (self.ids, "ids"),
+            (self.pivots, "pivots"),
+            (self.margins, "margins"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -75,6 +92,10 @@ pub(crate) struct OverlayCounts {
     pub(crate) bounds: usize,
     pub(crate) colliders: usize,
     pub(crate) ui: usize,
+    pub(crate) grid: usize,
+    pub(crate) ids: usize,
+    pub(crate) pivots: usize,
+    pub(crate) margins: usize,
     pub(crate) safe_area: usize,
     pub(crate) pixels_drawn: usize,
 }
@@ -188,6 +209,18 @@ pub(crate) fn composite(
     if layers.ui {
         draw_ui(&mut canvas, app, ui, canvas_size, &mut counts);
     }
+    if layers.grid {
+        extra::draw_grid(&mut canvas, canvas_size, &mut counts);
+    }
+    if layers.ids {
+        extra::draw_ids(&mut canvas, app, canvas_size, &mut counts);
+    }
+    if layers.pivots {
+        extra::draw_pivots(&mut canvas, app, canvas_size, &mut counts);
+    }
+    if layers.margins {
+        extra::draw_margins(&mut canvas, ui, &mut counts);
+    }
     counts.pixels_drawn = canvas.pixels_drawn;
     counts
 }
@@ -198,48 +231,7 @@ fn draw_colliders(
     canvas_size: (u32, u32),
     counts: &mut OverlayCounts,
 ) {
-    let world = app.world().world();
-    let canvas_f = [canvas_size.0 as f32, canvas_size.1 as f32];
-    for id in app.world().ids() {
-        let Some(entity) = app.entity(id) else {
-            continue;
-        };
-        let Ok(col) = world.get::<&Collider2d>(entity) else {
-            continue;
-        };
-        let tr = app.world_transform(id).unwrap_or_default();
-        let camera = world
-            .get::<&ScreenSpace>(entity)
-            .is_err()
-            .then(|| app.camera_view());
-        let cx = tr.x + col.offset[0] * tr.scale_x;
-        let cy = tr.y + col.offset[1] * tr.scale_y;
-        let (hw, hh, is_circle) = match col.shape {
-            ColliderShape2d::Aabb { half_extents: h } => {
-                ((h[0] * tr.scale_x).abs(), (h[1] * tr.scale_y).abs(), false)
-            }
-            ColliderShape2d::Circle { radius } => (
-                (radius * tr.scale_x).abs(),
-                (radius * tr.scale_y).abs(),
-                true,
-            ),
-        };
-        let s0 = camera.map_or([cx - hw, cy - hh], |v| {
-            v.world_to_screen([cx - hw, cy - hh], canvas_f)
-        });
-        let s1 = camera.map_or([cx + hw, cy + hh], |v| {
-            v.world_to_screen([cx + hw, cy + hh], canvas_f)
-        });
-        let (rx, ry) = ((s1[0] - s0[0]).abs() * 0.5, (s1[1] - s0[1]).abs() * 0.5);
-        let rect = [s0[0].min(s1[0]), s0[1].min(s1[1]), rx * 2.0, ry * 2.0];
-        if rect[2] > 0.0 && rect[3] > 0.0 {
-            canvas.stroke_rect(rect, STROKE_PX, COLOR_COLLIDER);
-            if is_circle {
-                canvas.stroke_circle([rect[0] + rx, rect[1] + ry], rx, ry, COLOR_COLLIDER);
-            }
-            counts.colliders += 1;
-        }
-    }
+    extra::draw_colliders(canvas, app, canvas_size, counts);
 }
 
 fn draw_ui(
@@ -249,47 +241,5 @@ fn draw_ui(
     canvas_size: (u32, u32),
     counts: &mut OverlayCounts,
 ) {
-    if let Some(tree) = ui {
-        for w in 0..tree.widgets().len() as u16 {
-            let Some(slot) = tree.widgets().slot(w) else {
-                continue;
-            };
-            if tree.node_hidden(slot.node) || tree.inside_closed_modal(slot.node) {
-                continue;
-            }
-            if let Some(r) = tree.effective_rect(slot.node)
-                && r.width > 0.0
-                && r.height > 0.0
-            {
-                let touch = matches!(
-                    slot.kind,
-                    WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Slider
-                );
-                let color = if touch { COLOR_TOUCH_TARGET } else { COLOR_UI };
-                canvas.stroke_rect([r.x, r.y, r.width, r.height], STROKE_PX, color);
-                counts.ui += 1;
-            }
-        }
-        for t in tree.widgets().texts() {
-            if tree.node_hidden(t.node) || tree.inside_closed_modal(t.node) {
-                continue;
-            }
-            if let Some(r) = tree.effective_rect(t.node)
-                && r.width > 0.0
-                && r.height > 0.0
-            {
-                canvas.stroke_rect([r.x, r.y, r.width, r.height], 1, COLOR_UI);
-                counts.ui += 1;
-            }
-        }
-    }
-    let insets = app.safe_area();
-    let safe_w = (canvas_size.0 as f32 - insets.left as f32 - insets.right as f32).max(1.0);
-    let safe_h = (canvas_size.1 as f32 - insets.top as f32 - insets.bottom as f32).max(1.0);
-    canvas.stroke_rect(
-        [insets.left as f32, insets.top as f32, safe_w, safe_h],
-        1,
-        COLOR_SAFE_AREA,
-    );
-    counts.safe_area = 1;
+    extra::draw_ui(canvas, app, ui, canvas_size, counts);
 }

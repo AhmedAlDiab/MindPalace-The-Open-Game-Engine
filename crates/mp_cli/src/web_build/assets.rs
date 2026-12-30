@@ -9,6 +9,8 @@ use super::error::{ErrorClass, Failure};
 
 pub(crate) struct Inventory {
     pub(crate) assets: Vec<String>,
+    pub(crate) asset_sizes: Vec<(String, u64)>,
+    pub(crate) excluded_assets: usize,
     pub(crate) asset_bytes: u64,
     pub(crate) storage_bytes: u64,
 }
@@ -28,44 +30,14 @@ pub(crate) fn inventory(
     out_name: &str,
     scene: &str,
     scene_bytes: u64,
+    web: &crate::manifest::WebSection,
 ) -> Result<Inventory, Failure> {
     let mut files = BTreeMap::new();
     let mut lower_seen = BTreeMap::<String, String>::new();
     let assets_dir = root.join("assets");
-    match fs::symlink_metadata(&assets_dir) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(Failure::new(
-                    ErrorClass::Assets,
-                    format!(
-                        "assets directory {} must not be a symlink",
-                        assets_dir.display()
-                    ),
-                ));
-            }
-            if !meta.is_dir() {
-                return Err(Failure::new(
-                    ErrorClass::Assets,
-                    format!("{} must be a directory", assets_dir.display()),
-                ));
-            }
-            walk(
-                &assets_dir,
-                "assets",
-                out_name,
-                0,
-                &mut files,
-                &mut lower_seen,
-            )?;
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(Failure::new(
-                ErrorClass::Assets,
-                format!("could not inspect {}: {error}", assets_dir.display()),
-            ));
-        }
-    }
+    walk_optional_dir(&assets_dir, "assets", out_name, &mut files, &mut lower_seen)?;
+    let scenes_dir = root.join("scenes");
+    walk_optional_dir(&scenes_dir, "scenes", out_name, &mut files, &mut lower_seen)?;
     if is_reserved(scene, out_name) {
         return Err(Failure::new(
             ErrorClass::Paths,
@@ -89,6 +61,8 @@ pub(crate) fn inventory(
     }
     lower_seen.insert(scene_lower, scene.to_owned());
     files.insert(scene.to_owned(), scene_bytes);
+
+    let excluded_assets = super::asset_filter::prune_assets(&mut files, scene, web);
 
     let options = mp_web::WebOptions::default();
     if files.len() > options.max_assets {
@@ -129,11 +103,45 @@ pub(crate) fn inventory(
             ),
         ));
     }
+    let asset_sizes: Vec<(String, u64)> = files.iter().map(|(k, v)| (k.clone(), *v)).collect();
     Ok(Inventory {
         assets: files.into_keys().collect(),
+        asset_sizes,
+        excluded_assets,
         asset_bytes,
         storage_bytes,
     })
+}
+
+fn walk_optional_dir(
+    dir: &Path,
+    label: &str,
+    out_name: &str,
+    files: &mut BTreeMap<String, u64>,
+    lower_seen: &mut BTreeMap<String, String>,
+) -> Result<(), Failure> {
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(Failure::new(
+                    ErrorClass::Assets,
+                    format!("{label} directory {} must not be a symlink", dir.display()),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(Failure::new(
+                    ErrorClass::Assets,
+                    format!("{} must be a directory", dir.display()),
+                ));
+            }
+            walk(dir, label, out_name, 0, files, lower_seen)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Failure::new(
+            ErrorClass::Assets,
+            format!("could not inspect {}: {error}", dir.display()),
+        )),
+    }
 }
 
 fn walk(
@@ -240,4 +248,47 @@ fn walk(
         }
     }
     Ok(())
+}
+
+/// Find `.scene.json` / `.scene3d.json` files under `scenes/` or `assets/` that
+/// are absent from the final bundled `assets` list.
+pub(crate) fn find_unbundled_scenes(root: &Path, bundled_assets: &[String]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (dir_name, rel) in [("scenes", "scenes"), ("assets", "assets")] {
+        let dir = root.join(dir_name);
+        if !dir.is_dir() {
+            continue;
+        }
+        collect_scenes(&dir, rel, 0, &mut found);
+    }
+    found.sort();
+    found.retain(|path| !bundled_assets.iter().any(|b| b == path));
+    found
+}
+
+fn collect_scenes(dir: &Path, relative: &str, depth: usize, out: &mut Vec<String>) {
+    if depth >= super::fs_walk::MAX_WALK_DEPTH {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let rel = format!("{relative}/{name}");
+        if meta.file_type().is_dir() {
+            collect_scenes(&path, &rel, depth + 1, out);
+        } else if meta.file_type().is_file() {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".scene.json") || lower.ends_with(".scene3d.json") {
+                out.push(rel);
+            }
+        }
+    }
 }

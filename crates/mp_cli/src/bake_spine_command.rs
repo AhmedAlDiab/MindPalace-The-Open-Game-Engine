@@ -138,7 +138,8 @@ fn run_inspect(opts: &BakeSpineCliOptions) -> Result<u8, CliError> {
             "animations": report.animations,
             "finite_transforms": report.finite_transforms,
         });
-        let encoded = serde_json::to_string(&payload).unwrap_or_default();
+        let encoded = serde_json::to_string(&payload)
+            .map_err(|e| CliError::asset(format!("failed to serialize metadata: {e}")))?;
         if !opts.verbose && encoded.len() > MAX_INSPECT_JSON_BYTES {
             return fail_code(opts, EXIT_ASSET, "inspect JSON exceeds 8192 byte ceiling");
         }

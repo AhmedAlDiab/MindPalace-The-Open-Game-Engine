@@ -43,8 +43,26 @@ impl HeadlessRunDir {
         } else {
             cmd.env("TMPDIR", &self.0);
         }
+        apply_linux_xdg_runtime_dir(&self.0, cmd);
     }
 }
+
+#[cfg(target_os = "linux")]
+fn apply_linux_xdg_runtime_dir(run_dir: &Path, cmd: &mut Command) {
+    use std::os::unix::fs::PermissionsExt;
+    let needs_fallback = std::env::var_os("XDG_RUNTIME_DIR")
+        .is_none_or(|dir| dir.is_empty() || !Path::new(&dir).is_dir());
+    if needs_fallback {
+        let xdg = run_dir.join("xdg-runtime");
+        if std::fs::create_dir_all(&xdg).is_ok() {
+            let _ = std::fs::set_permissions(&xdg, std::fs::Permissions::from_mode(0o700));
+            cmd.env("XDG_RUNTIME_DIR", xdg);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn apply_linux_xdg_runtime_dir(_run_dir: &Path, _cmd: &mut Command) {}
 
 impl Drop for HeadlessRunDir {
     fn drop(&mut self) {

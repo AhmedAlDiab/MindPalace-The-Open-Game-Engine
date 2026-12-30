@@ -191,3 +191,31 @@ fn script_profile_loads_project_scene_input_and_date() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn script_profile_surfaces_first_runtime_error_message_and_tick() {
+    let dir = temp_dir("err");
+    let broken = dir.join("broken.luau");
+    fs::write(
+        &broken,
+        "--!strict\nlocal M = {}\nfunction M.on_tick(_state, _dt)\n  error(\"boom_profile_err\")\nend\nreturn M\n",
+    )
+    .unwrap();
+    let out = Command::new(mp())
+        .args(["script", "profile"])
+        .arg(&broken)
+        .args(["--ticks", "3", "--seed", "7", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let v: Value = serde_json::from_slice(&out.stdout).expect("error profile json");
+    assert!(v["script_errors"].as_u64().unwrap() > 0, "{v}");
+    assert_eq!(v["first_error"]["tick"], 1, "{v}");
+    assert!(
+        v["first_error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("boom_profile_err")),
+        "{v}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

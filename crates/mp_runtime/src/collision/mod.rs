@@ -157,6 +157,11 @@ impl CollisionWorld {
         self.entries.get(index).filter(|_| index < self.len)
     }
 
+    /// Rebuild the grid directly from `app`'s [`MpWorld`] in ascending `StableId` order.
+    pub fn rebuild_from_app(&mut self, app: &crate::GameApp) {
+        self.rebuild(app.mp_world());
+    }
+
     /// Rebuild the grid from `world` in ascending `StableId` order.
     pub fn rebuild(&mut self, world: &MpWorld) {
         self.len = 0;

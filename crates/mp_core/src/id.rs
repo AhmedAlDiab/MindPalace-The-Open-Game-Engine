@@ -5,7 +5,17 @@ use core::fmt;
 /// Monotonic identifier assigned to an entity. Snapshots sort by this value so
 /// two runs of the same simulation serialise byte-for-byte identically.
 #[derive(
-    Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+    Copy,
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
 )]
 pub struct StableId(pub u64);
 
@@ -92,5 +102,19 @@ mod tests {
     fn stable_id_implements_serde() {
         fn assert_serde<T: serde::Serialize + serde::de::DeserializeOwned>() {}
         assert_serde::<StableId>();
+    }
+
+    #[test]
+    fn stable_id_default_works_with_serde_skip() {
+        #[derive(serde::Deserialize, Debug, PartialEq, Eq)]
+        #[allow(dead_code)]
+        struct Record {
+            label: String,
+            #[serde(skip, default)]
+            id: StableId,
+        }
+        assert_eq!(StableId::default(), StableId(0));
+        fn assert_de<T: serde::de::DeserializeOwned>() {}
+        assert_de::<Record>();
     }
 }

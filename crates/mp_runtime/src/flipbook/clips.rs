@@ -58,6 +58,7 @@ mod tests {
                     width: 1,
                     height: 1,
                     frames: BTreeMap::new(),
+                    filter: Default::default(),
                 },
                 texture_slot_id: 1,
             },
@@ -162,6 +163,9 @@ impl FlipbookPool {
                 [1.; 4],
                 atlas.texture_slot_id,
                 clip.z_layer,
+                false,
+                0,
+                [0.0; 4],
             );
         }
     }

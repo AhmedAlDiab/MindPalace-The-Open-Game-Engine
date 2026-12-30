@@ -134,6 +134,24 @@ fn sdf_shape_distance(p: vec2<f32>, half_size: vec2<f32>, radius: f32, kind: u32
                 d = max(d, d_cap);
             }
         }
+    } else if (kind == 4u) {
+        let ab = max(half_size, vec2<f32>(0.0001));
+        let k0 = length(p / ab);
+        let k1 = length(p / (ab * ab));
+        if (k1 > 0.00001) {
+            d = k0 * (k0 - 1.0) / k1;
+        } else {
+            d = -min(ab.x, ab.y);
+        }
+    } else if (kind == 5u) {
+        // Inigo Quilez exact regular hexagon SDF (flat-top / pointy-top symmetric via abs).
+        let k = vec3<f32>(-0.866025404, 0.5, 0.577350269);
+        let corner_r = clamp(radius, 0.0, min(half_size.x, half_size.y) * 0.5);
+        let r = max(min(half_size.x, half_size.y) - corner_r, 0.0001);
+        var q = abs(p);
+        q = q - 2.0 * min(dot(k.xy, q), 0.0) * k.xy;
+        q = q - vec2<f32>(clamp(q.x, -k.z * r, k.z * r), r);
+        d = length(q) * sign(q.y) - corner_r;
     }
     return d;
 }
@@ -242,6 +260,11 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     }
 
     if (mode == 0u) {
+        if (input.border_color.a > 0.0) {
+            let base = sampled * input.color_rgba;
+            let flash_mix = clamp(input.border_color.a, 0.0, 1.0);
+            return vec4<f32>(mix(base.rgb, input.border_color.rgb, flash_mix), base.a);
+        }
         return sampled * input.color_rgba;
     }
 

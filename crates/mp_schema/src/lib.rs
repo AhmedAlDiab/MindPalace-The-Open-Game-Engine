@@ -15,9 +15,13 @@ use serde::{Deserialize, Serialize};
 
 pub mod assets;
 pub mod collision;
+pub mod custom;
+pub use custom::{CustomData, MAX_CUSTOM_DEPTH, MAX_CUSTOM_KEY_BYTES, MAX_CUSTOM_KEYS};
 pub mod effects;
 mod hierarchy;
 pub use hierarchy::{MAX_PARENT_DEPTH, Parent, assign_ids, validate_hierarchy};
+pub mod hybrid_3d;
+pub use hybrid_3d::{Camera3DComponent, Mesh3D, Primitive3D};
 pub mod material;
 pub use material::{MAX_MATERIAL_SHADER_BYTES, Material2d};
 pub mod prefabs;
@@ -202,6 +206,14 @@ pub struct Components {
     )]
     /// Sprite renderer.
     pub sprite_renderer: Option<SpriteRenderer>,
+    /// Optional sprite blend/sort extensions (`additive`, `depth_hint`).
+    #[serde(
+        rename = "SpriteOptions",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub sprite_options: Option<SpriteOptions>,
     #[serde(rename = "NineSlice", default, skip_serializing_if = "Option::is_none")]
     /// Nine slice.
     pub nine_slice: Option<NineSlice>,
@@ -235,6 +247,18 @@ pub struct Components {
     #[serde(rename = "Visible", default, skip_serializing_if = "Option::is_none")]
     /// Visibility flag.
     pub visible: Option<Visible>,
+    #[serde(rename = "Mesh3D", default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    /// Optional 3D mesh component for hybrid 2D+3D scenes.
+    pub mesh_3d: Option<Mesh3D>,
+    #[serde(rename = "Camera3D", default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    /// Optional 3D camera component for hybrid 2D+3D scenes.
+    pub camera_3d: Option<Camera3DComponent>,
+    #[serde(rename = "Custom", default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    /// Optional bounded extensible JSON property bag for game-specific data.
+    pub custom: Option<CustomData>,
 }
 
 /// 2D transform in canvas pixels, counter-clockwise rotation in radians.
@@ -285,6 +309,10 @@ pub struct Camera2D {
     #[serde(default = "default_one")]
     /// Zoom.
     pub zoom: f32,
+    /// Snap rendered camera position to integer pixels when `true`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub pixel_perfect: bool,
 }
 
 impl Camera2D {
@@ -294,19 +322,41 @@ impl Camera2D {
             x: width as f32 * 0.5,
             y: height as f32 * 0.5,
             zoom: 1.0,
+            pixel_perfect: false,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 /// Shape kind enumeration.
 #[allow(missing_docs)] // schemars 0.8 rewrites documented enum variants into oneOf, changing the locked scene schema.
 pub enum ShapeKind {
     // schemars 0.8 rewrites documented enum variants / $ref fields into oneOf/allOf, changing the locked scene schema.
+    #[serde(alias = "rect")]
     RoundedRect,
     Circle,
+    Ellipse,
+    Hexagon,
+}
+
+#[cfg(feature = "schema-gen")]
+impl schemars::JsonSchema for ShapeKind {
+    fn schema_name() -> String {
+        "ShapeKind".to_owned()
+    }
+
+    fn json_schema(_gen: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut obj = schemars::schema::SchemaObject {
+            instance_type: Some(schemars::schema::InstanceType::String.into()),
+            ..Default::default()
+        };
+        obj.enum_values = Some(vec![
+            serde_json::Value::String("rounded_rect".to_owned()),
+            serde_json::Value::String("circle".to_owned()),
+        ]);
+        schemars::schema::Schema::Object(obj)
+    }
 }
 
 /// A signed-distance-field shape drawn by the `mp_render` SDF pass.
@@ -349,6 +399,24 @@ pub struct ShapeSdf {
     pub clip_rect: Option<[f32; 4]>,
 }
 
+impl Default for ShapeSdf {
+    fn default() -> Self {
+        Self {
+            z_layer: 0.0,
+            shape: ShapeKind::RoundedRect,
+            size: [32.0, 32.0],
+            corner_radius: 0.0,
+            fill: [1.0, 1.0, 1.0, 1.0],
+            border: [0.0, 0.0, 0.0, 0.0],
+            border_width: 0.0,
+            shadow_feather: 0.0,
+            shadow_offset: [0.0, 0.0],
+            shadow_strength: 0.0,
+            clip_rect: None,
+        }
+    }
+}
+
 /// A textured sprite drawn from a baked atlas.
 ///
 /// `atlas` is the `.atlas.json` path relative to the scene file (or to the
@@ -369,6 +437,21 @@ pub struct SpriteRenderer {
     /// Draw order; lower layers are drawn first.
     #[serde(default)]
     pub z_layer: f32,
+}
+
+/// Optional sprite blend and sort extensions paired with [`SpriteRenderer`].
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SpriteOptions {
+    /// When `true`, renders the entity's sprite with additive blending.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub additive: bool,
+    /// Optional intra-layer sort key allowing cross-atlas interleaving.
+    #[serde(default, skip_serializing_if = "is_i32_zero")]
+    pub depth_hint: i32,
+    /// Optional hit-flash overlay `[r, g, b, mix]` (`a` in `0.0..=1.0`).
+    #[serde(default, skip_serializing_if = "is_zero_rgba")]
+    pub flash_color: [f32; 4],
 }
 
 /// A nine-slice frame from a baked atlas.
@@ -392,6 +475,18 @@ pub struct NineSlice {
 
 fn default_text_size() -> f32 {
     48.0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_i32_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+fn is_zero_rgba(value: &[f32; 4]) -> bool {
+    value[0] == 0.0 && value[1] == 0.0 && value[2] == 0.0 && value[3] == 0.0
 }
 
 /// Horizontal alignment applied to every laid-out line of MSDF text.
@@ -431,6 +526,10 @@ pub struct TextMsdf {
     /// Horizontal alignment of each line around the entity origin.
     #[serde(default)]
     pub align: TextAlign,
+    /// Mark text as populated dynamically at runtime, suppressing `EMPTY_TEXT` validation warnings.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub dynamic: bool,
 }
 
 #[cfg(test)]
@@ -472,6 +571,21 @@ mod tests {
         assert_eq!(shape.shape, ShapeKind::RoundedRect);
         let encoded = serde_json::to_string(&scene).unwrap();
         assert!(encoded.contains("\"ShapeSdf\""));
+        let alias_scene: Scene = serde_json::from_str(
+            r#"{"version":1,"name":"demo","canvas":{"width":10,"height":10},"root_entities":[{"components":{"ShapeSdf":{"shape":"rect","size":[10.0,10.0]}}}]}"#,
+        )
+        .unwrap();
+        let alias_shape = alias_scene.root_entities[0]
+            .components
+            .shape_sdf
+            .as_ref()
+            .unwrap();
+        assert_eq!(alias_shape.shape, ShapeKind::RoundedRect);
+        assert!(
+            serde_json::to_string(&alias_scene)
+                .unwrap()
+                .contains("\"shape\":\"rounded_rect\"")
+        );
     }
 
     #[test]

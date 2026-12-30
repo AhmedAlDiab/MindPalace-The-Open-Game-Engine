@@ -32,11 +32,6 @@ pub fn run(opts: FuzzOptions<'_>) -> Result<u8, CliError> {
             opts.ticks
         )));
     }
-    if opts.max_modal_stall == 0 {
-        return Err(CliError::validation(
-            "--max-modal-stall must be greater than zero",
-        ));
-    }
     let resolved;
     let scene_path = if opts.path.is_dir() {
         resolved = crate::project::resolve_scene(opts.path)?;

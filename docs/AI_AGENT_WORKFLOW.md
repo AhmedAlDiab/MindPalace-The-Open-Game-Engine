@@ -28,6 +28,8 @@ the declared dimensions and RGBA byte count before retrying.
 #    failure, dry-run and no-op). Index the project without scanning it:
 mp new my-game --name "My Game" --template 2d-arcade
 mp map my-game --json
+#    For cross-file edits, build and query the project knowledge graph:
+#    mp graph build my-game --json && mp graph query my-game --op find|callers|blast|snippet --symbol <sym> --json
 mp scene set my-game/scenes/main.scene.json player.Transform.x 42 --dry-run --json
 mp scene patch my-game/scenes/main.scene.json '[{"op":"test","path":"/name","value":"My Game"}]' --dry-run --json
 
@@ -95,7 +97,7 @@ Additional v0.18–v0.20 agent commands (all bounded, deterministic JSON):
 - `mp scene stats [path] [--strict-assets] --json` — entity/component/UI `256`/`128` headroom and asset-reference auditor (`<= 8 KB`).
 - `mp script profile [path] [--ticks <N>] [--max-instructions <N>] --json` — deterministic Luau per-tick instruction-budget profiler (`<= 8 KB`).
 - `mp bake <mesh|font|atlas|spine> <file> --inspect [--max-*] --json` — pure-Rust binary asset inspection with SHA-256 and budget gates (`<= 8 KB`).
-- `mp mcp [path] [--tools] [--read-only] [--mode open|cautious|strict]` — lean 12-tool JSON-RPC 2.0 MCP facade (`<= 8,192 B` tool definitions).
+- `mp mcp [path] [--tools] [--read-only] [--mode open|cautious|strict]` — lean 13-tool JSON-RPC 2.0 MCP facade (`<= 8,192 B` tool definitions, including read-only `mp_graph`).
 
 Standalone installs (outside the engine checkout) work directly from `crates.io`
 via `scripts/install.sh` / `scripts/install.ps1` / `cargo install mindpalace-cli --locked`

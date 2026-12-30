@@ -15,6 +15,9 @@ pub struct SpatialBox {
     pub rect: [f32; 4],
     /// Whether visible is enabled.
     pub visible: bool,
+    /// Optional label or displayed text (omitted from JSON when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -167,24 +170,28 @@ mod tests {
                 kind: "button".into(),
                 rect: [10.0, 10.0, 100.0, 50.0],
                 visible: true,
+                text: None,
             },
             SpatialBox {
                 name: "bot".into(),
                 kind: "button".into(),
                 rect: [10.0, 80.0, 100.0, 50.0],
                 visible: true,
+                text: None,
             },
             SpatialBox {
                 name: "hid".into(),
                 kind: "button".into(),
                 rect: [10.0, 150.0, 40.0, 40.0],
                 visible: false,
+                text: None,
             },
             SpatialBox {
                 name: "side".into(),
                 kind: "button".into(),
                 rect: [140.0, 10.0, 80.0, 50.0],
                 visible: true,
+                text: None,
             },
         ]
     }

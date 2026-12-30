@@ -21,38 +21,57 @@ pub(crate) struct DoctorExtras {
     pub clippy: Option<String>,
     pub cargo_ndk: Option<String>,
     pub jdk: Option<String>,
+    pub java: Option<String>,
     pub jdk_ok: bool,
     pub rustc_ok: bool,
-    pub alsa_ok: Option<bool>,
+    pub linux: crate::doctor_linux::LinuxDesktopProbes,
     pub sccache: Option<String>,
     pub shared_target_dir: Option<String>,
+    pub ndk_llvm_error: Option<String>,
 }
 
 impl DoctorExtras {
     pub fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if self.rustfmt.is_none() || self.clippy.is_none() {
+            let mut missing = Vec::new();
+            if self.rustfmt.is_none() {
+                missing.push("rustfmt");
+            }
+            if self.clippy.is_none() {
+                missing.push("clippy");
+            }
+            out.push(format!(
+                "missing Rust component(s) {} (needed for `mp check`): rustup component add rustfmt clippy",
+                missing.join(", ")
+            ));
+        }
         if !self.rustc_ok {
             out.push(
                 "rustc < 1.96.0 (or not found): run `rustup toolchain install 1.96.0`".to_owned(),
             );
         }
-        if self.alsa_ok == Some(false) {
-            out.push(
-                "ALSA development headers not found (needed for Linux desktop audio): sudo apt install libasound2-dev pkg-config"
-                    .to_owned(),
-            );
-        }
+        out.extend(self.linux.warnings());
         if self.cargo_ndk.is_none() {
             out.push(
                 "cargo-ndk not found (needed for Android builds): cargo install cargo-ndk --locked"
                     .to_owned(),
             );
         }
+        if let Some(err) = &self.ndk_llvm_error {
+            out.push(err.clone());
+        }
         if !self.jdk_ok {
-            out.push(
-                "JDK 17 or 21 not found (needed for Android Gradle builds): install Temurin JDK 21 and set JAVA_HOME"
-                    .to_owned(),
-            );
+            if self.java.is_some() && self.jdk.is_none() {
+                out.push(
+                    "JRE found without javac; install full JDK 21 and set JAVA_HOME".to_owned(),
+                );
+            } else {
+                out.push(
+                    "JDK 17 or 21 not found (needed for Android Gradle builds): install Temurin JDK 21 and set JAVA_HOME"
+                        .to_owned(),
+                );
+            }
         }
         out
     }
@@ -62,11 +81,10 @@ impl DoctorExtras {
         report["clippy"] = json!(self.clippy);
         report["cargo_ndk"] = json!(self.cargo_ndk);
         report["jdk"] = json!(self.jdk);
+        report["java"] = json!(self.java);
         report["jdk_ok"] = json!(self.jdk_ok);
         report["rustc_ok"] = json!(self.rustc_ok);
-        if let Some(alsa_ok) = self.alsa_ok {
-            report["alsa_ok"] = json!(alsa_ok);
-        }
+        self.linux.insert_json(report);
         report["sccache"] = json!(self.sccache);
         report["shared_target_dir"] = json!(self.shared_target_dir);
     }
@@ -102,43 +120,35 @@ pub(crate) fn check_rust_components_with(
 }
 
 pub(crate) fn probe_doctor_extras() -> DoctorExtras {
-    let rustfmt = tool_first_line("cargo", &["fmt", "--version"]);
+    let rustfmt = tool_first_line("rustfmt", &["--version"])
+        .or_else(|| tool_first_line("cargo", &["fmt", "--version"]));
     let clippy = tool_first_line("cargo", &["clippy", "--version"]);
     let cargo_ndk = tool_first_line("cargo", &["ndk", "--version"]);
     let jdk = tool_first_line("javac", &["-version"]);
+    let java = tool_first_line("java", &["-version"]);
     let jdk_ok = jdk.as_deref().is_some_and(is_supported_jdk);
     let rustc_ok = tool_first_line("rustc", &["--version"])
         .as_deref()
         .is_some_and(is_supported_rustc);
-    let alsa_ok = probe_alsa();
+    let linux = crate::doctor_linux::LinuxDesktopProbes::probe();
     let sccache = tool_first_line("sccache", &["--version"]);
     let shared_target_dir = shared_target_dir().map(|p| p.display().to_string());
+    let ndk_llvm_error = crate::android_toolchain::ndk()
+        .filter(|path| path.is_dir())
+        .and_then(|path| crate::android_toolchain::probe_ndk_llvm_tools(&path).err());
     DoctorExtras {
         rustfmt,
         clippy,
         cargo_ndk,
         jdk,
+        java,
         jdk_ok,
         rustc_ok,
-        alsa_ok,
+        linux,
         sccache,
         shared_target_dir,
+        ndk_llvm_error,
     }
-}
-
-#[cfg(target_os = "linux")]
-fn probe_alsa() -> Option<bool> {
-    Some(
-        Command::new("pkg-config")
-            .args(["--exists", "alsa"])
-            .output()
-            .is_ok_and(|o| o.status.success()),
-    )
-}
-
-#[cfg(not(target_os = "linux"))]
-fn probe_alsa() -> Option<bool> {
-    None
 }
 
 /// Parse `rustc X.Y.Z ...` into `(major, minor, patch)`.
@@ -270,5 +280,59 @@ mod tests {
         assert!(is_supported_rustc("rustc 1.100.1 (def5678 2026-10-01)"));
         assert!(!is_supported_rustc("rustc 1.95.0 (old)"));
         assert!(!is_supported_rustc("not rustc"));
+    }
+
+    #[test]
+    fn warns_when_jre_present_without_javac() {
+        let extras = DoctorExtras {
+            rustfmt: Some("rustfmt 1.0".to_owned()),
+            clippy: Some("clippy 0.1".to_owned()),
+            cargo_ndk: Some("cargo-ndk 4.0".to_owned()),
+            jdk: None,
+            java: Some("openjdk version \"21.0.5\"".to_owned()),
+            jdk_ok: false,
+            rustc_ok: true,
+            linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
+            sccache: None,
+            shared_target_dir: None,
+            ndk_llvm_error: None,
+        };
+        let warnings = extras.warnings();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("JRE found without javac; install full JDK 21")),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn warns_with_remediation_when_rustfmt_or_clippy_missing() {
+        let mut extras = DoctorExtras {
+            rustfmt: None,
+            clippy: Some("clippy 0.1".to_owned()),
+            cargo_ndk: Some("cargo-ndk 4.0".to_owned()),
+            jdk: Some("javac 21.0.5".to_owned()),
+            java: Some("openjdk version \"21.0.5\"".to_owned()),
+            jdk_ok: true,
+            rustc_ok: true,
+            linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
+            sccache: None,
+            shared_target_dir: None,
+            ndk_llvm_error: None,
+        };
+        assert!(
+            extras
+                .warnings()
+                .iter()
+                .any(|w| w.contains("rustup component add rustfmt clippy"))
+        );
+        extras.rustfmt = Some("rustfmt 1.0".to_owned());
+        assert!(
+            !extras
+                .warnings()
+                .iter()
+                .any(|w| w.contains("rustup component add rustfmt clippy"))
+        );
     }
 }

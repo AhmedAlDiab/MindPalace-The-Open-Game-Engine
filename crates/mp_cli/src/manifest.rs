@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 pub use mp_tools::manifest::{
     AndroidSection, FeaturesSection, GameSection, ProjectSection, ScriptingSection,
+    ValidationSection, WebSection,
 };
 use serde::Deserialize;
 
@@ -38,8 +39,11 @@ pub struct Manifest {
     pub scripting: ScriptingSection,
     pub android: AndroidSection,
     pub ads: mp_tools::manifest::AdsSection,
+    #[cfg_attr(not(feature = "preview"), allow(dead_code))]
     pub window: Option<WindowSection>,
     pub sim: Option<SimSection>,
+    pub web: WebSection,
+    pub validation: ValidationSection,
 }
 
 impl From<mp_tools::manifest::Manifest> for Manifest {
@@ -53,6 +57,8 @@ impl From<mp_tools::manifest::Manifest> for Manifest {
             ads: value.ads,
             window: value.window,
             sim: value.sim,
+            web: value.web,
+            validation: value.validation,
         }
     }
 }
@@ -616,5 +622,22 @@ mod tests {
                 .validate_features(&[FEATURE_PLAY_GAMES.to_owned()])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn web_section_is_optional_and_rejects_unknown_fields() {
+        let default_manifest: Manifest = toml::from_str("[project]\nname = \"x\"\n").unwrap();
+        assert!(default_manifest.web.exclude_assets.is_empty());
+        assert!(default_manifest.web.include_assets.is_empty());
+
+        let configured: Manifest = toml::from_str(
+            "[project]\nname = \"x\"\n\n[web]\nexclude_assets = [\"*.raw\"]\ninclude_assets = [\"assets/keep.ttf\"]\n",
+        )
+        .unwrap();
+        assert_eq!(configured.web.exclude_assets, vec!["*.raw"]);
+        assert_eq!(configured.web.include_assets, vec!["assets/keep.ttf"]);
+
+        let bad = toml::from_str::<Manifest>("[project]\nname = \"x\"\n\n[web]\nbogus = true\n");
+        assert!(bad.is_err(), "unknown [web] field must be rejected");
     }
 }

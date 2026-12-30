@@ -143,3 +143,150 @@ pub(crate) fn run_bindgen(artifact: &Path, out_name: &str, stage: &Path) -> Resu
     }
     Ok(wasm_meta.len())
 }
+
+/// Fail closed if more than one `.rs` file under `src/` or `android/` exports
+/// `#[wasm_bindgen(start)]` (skipping comments and symlinks).
+pub(crate) fn verify_single_wasm_start(pkg_dir: &Path) -> Result<(), Failure> {
+    let mut hits = Vec::new();
+    for sub in ["src", "android"] {
+        let dir = pkg_dir.join(sub);
+        if dir.is_dir() {
+            collect_wasm_start_files(pkg_dir, &dir, &mut hits);
+        }
+    }
+    hits.sort();
+    if hits.len() > 1 {
+        return Err(Failure::new(
+            ErrorClass::Bindgen,
+            format!(
+                "duplicate #[wasm_bindgen(start)] exports found in: {}; keep exactly one",
+                hits.join(", ")
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn collect_wasm_start_files(root: &Path, dir: &Path, hits: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            collect_wasm_start_files(root, &path, hits);
+        } else if meta.is_file()
+            && path.extension().and_then(|e| e.to_str()) == Some("rs")
+            && let Ok(src) = std::fs::read_to_string(&path)
+        {
+            let count = count_wasm_start_attrs(&src);
+            if count > 0 {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                for _ in 0..count {
+                    hits.push(rel.clone());
+                }
+            }
+        }
+    }
+}
+
+fn count_wasm_start_attrs(src: &str) -> usize {
+    let stripped = super::url_scan::strip_js_css_comments(src);
+    stripped
+        .lines()
+        .filter(|line| {
+            let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+            compact.contains("wasm_bindgen(start)")
+        })
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_duplicate_wasm_bindgen_start_and_accepts_single() {
+        let root = std::env::temp_dir().join(format!("mp-wasm-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("android")).unwrap();
+        std::fs::write(
+            root.join("src/web.rs"),
+            "#[wasm_bindgen(start)]\npub fn start() {}\n",
+        )
+        .unwrap();
+        assert!(verify_single_wasm_start(&root).is_ok());
+
+        std::fs::write(
+            root.join("android/entry.rs"),
+            "// #[wasm_bindgen(start)] comment only\n",
+        )
+        .unwrap();
+        assert!(verify_single_wasm_start(&root).is_ok());
+
+        std::fs::write(
+            root.join("android/entry.rs"),
+            "#[wasm_bindgen::prelude::wasm_bindgen(start)]\npub fn start() {}\n",
+        )
+        .unwrap();
+        let err = verify_single_wasm_start(&root).unwrap_err();
+        let msg = err.message;
+        assert!(msg.contains("android/entry.rs"), "{msg}");
+        assert!(msg.contains("src/web.rs"), "{msg}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn all_scaffold_templates_have_exactly_one_wasm_start() {
+        for template in ["rust", "luau", "3d", "slice"] {
+            let root = std::env::temp_dir().join(format!(
+                "mp-tpl-start-{}-{}",
+                template,
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let mode = crate::scaffold::EngineDepMode::CratesIo("0.21.0");
+            crate::project::scaffold(&root, "demo").unwrap();
+            match template {
+                "rust" => {
+                    crate::scaffold::write_rust_project_with_mode(&root, "demo", mode).unwrap()
+                }
+                "luau" => {
+                    crate::scaffold_luau::write_luau_project_with_mode(&root, "demo", mode).unwrap()
+                }
+                "3d" => {
+                    crate::scaffold_3d::write_3d_project_with_mode(&root, "demo", mode).unwrap()
+                }
+                "slice" => {
+                    crate::scaffold_slice::write_slice_project_with_mode(&root, "demo", mode)
+                        .unwrap()
+                }
+                _ => unreachable!(),
+            }
+            let mut hits = Vec::new();
+            for sub in ["src", "android"] {
+                let dir = root.join(sub);
+                if dir.is_dir() {
+                    collect_wasm_start_files(&root, &dir, &mut hits);
+                }
+            }
+            assert_eq!(
+                hits.len(),
+                1,
+                "template `{template}` must have exactly 1 #[wasm_bindgen(start)], found: {hits:?}"
+            );
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+}

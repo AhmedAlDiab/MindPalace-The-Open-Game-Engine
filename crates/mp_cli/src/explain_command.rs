@@ -68,14 +68,80 @@ const EXIT_ENTRIES: &[ExplainEntry] = &[
     },
 ];
 
-const EXTRA_ERROR_ENTRIES: &[ExplainEntry] = &[ExplainEntry {
-    code: "read_only_violation",
-    kind: "error_code",
-    exit_code: 5,
-    cause: "A mutating MCP tool call was rejected by `--read-only`, `--mode strict`, or `--mode cautious`.",
-    fix: "Use inspection tools, pass `dry_run: true` in cautious mode, or restart `mp mcp` with `--mode open`.",
-    doc_anchor: "docs/CLI_REFERENCE.md#subcommands",
-}];
+const EXTRA_ERROR_ENTRIES: &[ExplainEntry] = &[
+    ExplainEntry {
+        code: "read_only_violation",
+        kind: "error_code",
+        exit_code: 5,
+        cause: "A mutating MCP tool call was rejected by `--read-only`, `--mode strict`, or `--mode cautious`.",
+        fix: "Use inspection tools, pass `dry_run: true` in cautious mode, or restart `mp mcp` with `--mode open`.",
+        doc_anchor: "docs/CLI_REFERENCE.md#subcommands",
+    },
+    ExplainEntry {
+        code: "GRAPH_STALE",
+        kind: "error_code",
+        exit_code: 1,
+        cause: "The on-disk graph artifact is missing or out of date with project files.",
+        fix: "Run `mp graph build` to refresh `.mp/graph/graph.json`, or pass `--allow-stale` to query anyway.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
+        code: "GRAPH_INCOMPLETE",
+        kind: "error_code",
+        exit_code: 1,
+        cause: "`mp graph build --strict` failed because one or more files produced graph diagnostics.",
+        fix: "Inspect the reported `diagnostics` (for example invalid JSON or escaping references), fix them, and rebuild.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
+        code: "GRAPH_DIVERGED",
+        kind: "error_code",
+        exit_code: 3,
+        cause: "`mp graph build --check` detected that the on-disk graph digest differs from the current project.",
+        fix: "Run `mp graph build` to update the artifact and re-check.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
+        code: "GRAPH_DIGEST_MISMATCH",
+        kind: "error_code",
+        exit_code: 5,
+        cause: "`mp graph build --expect-digest` did not match the computed graph digest.",
+        fix: "Re-read the current digest via `mp graph status --json` or rebuild before retrying.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
+        code: "GRAPH_UNKNOWN_OP",
+        kind: "error_code",
+        exit_code: 1,
+        cause: "`mp graph query --op` received an unrecognized operation name.",
+        fix: "Pass one of: `find`, `callers`, `callees`, `blast`, `snippet`.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
+        code: "GRAPH_SYMBOL_NOT_FOUND",
+        kind: "error_code",
+        exit_code: 1,
+        cause: "The requested symbol id or name did not match any node in the graph artifact.",
+        fix: "Run `mp graph query --op find --symbol <text>` to locate valid node ids.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
+        code: "GRAPH_PARSE_FAILED",
+        kind: "error_code",
+        exit_code: 1,
+        cause: "A scene, manifest, or source file could not be parsed during graph extraction.",
+        fix: "Run `mp validate` on the failing file and fix the syntax error, then run `mp graph build`.",
+        doc_anchor: DOC_ERROR,
+    },
+    ExplainEntry {
+        code: "GRAPH_ARTIFACT_UNREADABLE",
+        kind: "error_code",
+        exit_code: 2,
+        cause: "The graph artifact file could not be read, is corrupt JSON, or uses an unsupported schema version.",
+        fix: "Remove or regenerate the artifact with `mp graph build`.",
+        doc_anchor: DOC_ERROR,
+    },
+];
 
 /// Look up an exit code (`0`–`5`) or structured error code.
 pub(crate) fn lookup(raw: &str) -> Option<ExplainEntry> {
@@ -242,6 +308,21 @@ mod tests {
             assert!(!entry.doc_anchor.is_empty());
         }
         assert!(lookup("read_only_violation").is_some());
+        for code in [
+            "GRAPH_STALE",
+            "GRAPH_INCOMPLETE",
+            "GRAPH_DIVERGED",
+            "GRAPH_DIGEST_MISMATCH",
+            "GRAPH_UNKNOWN_OP",
+            "GRAPH_SYMBOL_NOT_FOUND",
+            "GRAPH_PARSE_FAILED",
+            "GRAPH_ARTIFACT_UNREADABLE",
+        ] {
+            let entry = lookup(code).unwrap_or_else(|| panic!("missing graph code {code}"));
+            assert!(!entry.cause.is_empty());
+            assert!(!entry.fix.is_empty());
+            assert!(!entry.doc_anchor.is_empty());
+        }
         assert!(lookup("NOT_A_REAL_CODE").is_none());
     }
 }

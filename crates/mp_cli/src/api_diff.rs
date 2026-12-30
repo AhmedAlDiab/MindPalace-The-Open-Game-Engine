@@ -36,6 +36,7 @@ const HISTORICAL_PACK_DIGESTS: &[(u32, &str)] = &[
     (30, "70aa7e5262779d4d"),
     (31, "35c62196fe5d401f"),
     (32, "2c5b4205d6194c68"),
+    (33, "e358374612ad2af9"),
 ];
 
 fn historical_digest_matches(version: Option<u32>, digest: Option<&str>) -> bool {

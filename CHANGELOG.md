@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.21.0] - 2026-12-30
+
+### Added
+- **UI & text rendering (`mp_schema`, `mp_runtime`, `mp_render_2d`):** Added `TextDef.wrap` multi-line word-wrapped UI label rendering clamped to widget bounds, `measure_paragraph_height`, `DrawableTexture2D`, 2.5D drop-shadow helper, sprite hit-flash blend, textured particles, and `ShapeKind::Ellipse`/`Hexagon` SDFs.
+- **2D/3D gameplay & runtime ergonomics (`mp_runtime`, `mp_physics_2d`, `mp_mobile_kit`):** Added zero-alloc `ActionMap`, `copy_touches_into`, `hit_test_entities_into`, visibility groups, `TweenPool`, `CanvasSpace`, `Physics2dBridge`, `move_and_slide` / `move_and_slide_3d`, opt-in swept CCD, deterministic body sleeping, sensor triggers, `MovingPlatform`, `PlatformerFeel`, `PathFollower`, `CooldownTimer`, `GamePhase` state machine, opt-in serialized resources, isometric projection/picking, `blob47` auto-tiling, seeded noise, `mp_feel` accessibility kit, `VirtualJoystick`, and localization `StringTable` with Arabic plurals.
+- **Audio & input (`mp_audio`, `mp_web`, `mp_script`):** Added WAV music streaming, `MusicStream` seek, zero-alloc spatial audio attenuation/pan, cross-platform `GamepadState` with web polling, and Luau `keys_pressed`.
+- **Web packaging & portal limits (`mp_cli`, `mp_web`):** Added lossless `--compress-assets` DEFLATE `.rgba.gz` transport, `--no-shell`, WASM memory ceiling reporting, unbundled scene warnings, portal file-count (`1,500`) and bundle-size preflight limits, and `--portal youtube` (15 MiB ceiling, `window.ytgame` offline-safe fallback).
+- **CLI & developer tooling (`mp_cli`, `mp_tools`, `mp_runner`):** Added `mp script run`, `sim --until` / `--dump-targets`, `snap --expect-text` / `--run-init` / `--debug-overlay` layers, `playtest --non-spatial`, `rewind` tick diff, `check --no-audio`, `android --low-memory` / `--gradle-heap`, `atlas --scale` / `--preview-png`, `mp new` canvas/orientation flags, named replay targets, `snap_app` helper, version-skew check, `[validation] required_entities`, `.mpbudgetignore`, and `NO_UI_FONT` warning.
+- **Documentation:** Added `docs/SAFETY.md` workspace `unsafe` inventory and updated `docs/GAME_DEV_GUIDE.md` and `docs/CLI_REFERENCE.md`.
+
+### Changed
+- **Weighted `mp help search` (`mp_cli`):** Ranked exact command-name matches ahead of command-name prefix/substring, keyword, and description/args matches with alphabetical tie-breaking.
+- **ALSA-free headless builds (`mp_desktop`, `mp_runner`, `mp_cli`):** Gated `desktop-cpal` so `--no-default-features` CLI and runner builds carry zero `alsa` dependencies.
+- **Modular CLI split (`mp_cli`):** Moved `snap_overlay.rs` collider and UI drawing helpers into `snap_overlay_extra.rs` to keep both files under 300 formatted lines.
+
+### Fixed
+- **Linux release glibc portability (`release.yml`, `docs/GETTING_STARTED.md`):** Built Linux `x86_64` `mp` release binaries on `ubuntu-22.04` with a post-build `GLIBC_2.35` ceiling check.
+- **Android ELF64, Gradle log & NDK LLVM checks (`mp_cli`, `templates/android`):** Validated `e_shentsize >= 64` when `e_shnum > 0` in ELF64 headers, failed closed on unreadable Gradle logs and malformed native split entries in `build.rs`, and probed `aarch64-linux-android27-clang++` and `llvm-ar` in `mp doctor`.
+- **Rendering & web compatibility:** Preserved default sprite return statement for shader override contract, removed redundant `&` on `window` in `Reflect::get` for `wasm32` Clippy, and mapped `.rgba.gz` assets to logical keys in browser fetch.
+- **Rust 1.100.1 & formatting parity:** Satisfied `clippy::manual_slice_fill`, `manual_flatten`, and `as_chunks_mut` lints, and formatted Wave 16–19 modules with `rustfmt`.
+- **Filesystem durability:** Added parent-directory `fsync` in undo operations.
+
+### Tooling/Verification
+- Kept `mp capabilities --json` (24,320 / 24,576 B), `mp schema digest` (2,047 / 2,048 B), `mp schema digest --3d` (569 / 1,024 B), and `mp mcp --tools` (7,679 / 8,192 B) locked within ceilings.
+
 ## [0.20.0] - 2026-12-28
 
 ### Added

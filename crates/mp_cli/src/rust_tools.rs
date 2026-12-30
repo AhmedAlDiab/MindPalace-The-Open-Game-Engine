@@ -56,6 +56,10 @@ impl CargoScope {
         self.indexed_packages.clone()
     }
 
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
     /// Preserve `--locked` for established projects. A fresh scaffold has no
     /// lockfile yet, so Cargo must be allowed to create the first one.
     pub fn add_lock_args(&self, args: &mut Vec<String>) {
@@ -156,10 +160,14 @@ pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
             indexed_packages.dedup();
             package_dirs.sort();
             package_dirs.dedup();
-            let packages = manifest
-                .as_ref()
-                .and_then(|manifest| manifest.package.as_ref())
-                .map(|_| indexed_packages.clone());
+            let is_satellite_project = current.join("mindpalace.toml").is_file();
+            let packages = if manifest.as_ref().and_then(|m| m.package.as_ref()).is_some()
+                || (is_satellite_project && !indexed_packages.is_empty())
+            {
+                Some(indexed_packages.clone())
+            } else {
+                None
+            };
             let locked = has_workspace_lockfile(&current);
             return Some(CargoScope {
                 root: current,
@@ -180,7 +188,7 @@ pub(crate) fn cargo_scope(input: &Path) -> Option<CargoScope> {
     }
 }
 
-fn expand_workspace_members(root: &Path, members: &[String]) -> Vec<PathBuf> {
+pub(crate) fn expand_workspace_members(root: &Path, members: &[String]) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for member in members {
         let normalized = member.replace('\\', "/");
@@ -235,7 +243,7 @@ fn expand_workspace_members(root: &Path, members: &[String]) -> Vec<PathBuf> {
     dirs
 }
 
-fn wildcard_match(pattern: &str, text: &str) -> bool {
+pub(crate) fn wildcard_match(pattern: &str, text: &str) -> bool {
     let (p, t) = (pattern.as_bytes(), text.as_bytes());
     let (mut pi, mut ti) = (0usize, 0usize);
     let (mut star, mut match_ti) = (None, 0usize);

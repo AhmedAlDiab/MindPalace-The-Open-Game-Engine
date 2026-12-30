@@ -41,10 +41,11 @@ pub(crate) async fn load_bundle(options: &WebOptions) -> Result<LoadedBundle, We
             .ok_or_else(|| WebError::new("asset byte budget exceeded"))?;
         let url = encode_relative_path(path).map_err(WebError::new)?;
         let bytes = fetch_bytes(&window, &url, remaining).await?;
+        let logical_path = crate::bundle::logical_asset_key(path);
         let payload_len = bytes.len();
-        memory
-            .insert(path, bytes)
-            .map_err(|error| WebError::new(format!("could not store asset {path}: {error}")))?;
+        memory.insert(logical_path, bytes).map_err(|error| {
+            WebError::new(format!("could not store asset {logical_path}: {error}"))
+        })?;
         used_bytes = claimed
             .checked_add(payload_len)
             .ok_or_else(|| WebError::new("asset byte budget overflow"))?;
@@ -123,8 +124,50 @@ async fn fetch_bytes(
     let Some(body) = response.body() else {
         return Ok(Vec::new());
     };
-    let reader: web_sys::ReadableStreamDefaultReader = body
-        .get_reader()
+    let stream_val = if url.ends_with(".gz") {
+        let ctor = js_sys::Reflect::get(window, &JsValue::from_str("DecompressionStream"))
+            .map_err(|error| {
+                WebError::new(format!(
+                    "DecompressionStream lookup failed: {}",
+                    js_error(&error)
+                ))
+            })?;
+        let ctor_fn: js_sys::Function = ctor
+            .dyn_into()
+            .map_err(|_| WebError::new("DecompressionStream is unavailable in this browser"))?;
+        let args = js_sys::Array::of1(&JsValue::from_str("gzip"));
+        let ds = js_sys::Reflect::construct(&ctor_fn, &args).map_err(|error| {
+            WebError::new(format!(
+                "DecompressionStream(\"gzip\") failed: {}",
+                js_error(&error)
+            ))
+        })?;
+        let pipe_through =
+            js_sys::Reflect::get(&body, &JsValue::from_str("pipeThrough")).map_err(|error| {
+                WebError::new(format!("pipeThrough lookup failed: {}", js_error(&error)))
+            })?;
+        let pipe_fn: js_sys::Function = pipe_through
+            .dyn_into()
+            .map_err(|_| WebError::new("ReadableStream.pipeThrough is unavailable"))?;
+        pipe_fn.call1(&body, &ds).map_err(|error| {
+            WebError::new(format!(
+                "gzip decompression failed for {url}: {}",
+                js_error(&error)
+            ))
+        })?
+    } else {
+        body.into()
+    };
+    let get_reader = js_sys::Reflect::get(&stream_val, &JsValue::from_str("getReader"))
+        .map_err(|error| WebError::new(format!("getReader lookup failed: {}", js_error(&error))))?;
+    let get_reader_fn: js_sys::Function = get_reader
+        .dyn_into()
+        .map_err(|_| WebError::new(format!("fetch {url} returned an unsupported stream")))?;
+    let reader: web_sys::ReadableStreamDefaultReader = get_reader_fn
+        .call0(&stream_val)
+        .map_err(|error| {
+            WebError::new(format!("getReader failed for {url}: {}", js_error(&error)))
+        })?
         .dyn_into()
         .map_err(|_| WebError::new(format!("fetch {url} returned an unsupported stream reader")))?;
     let mut bytes = Vec::new();

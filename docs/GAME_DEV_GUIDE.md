@@ -727,3 +727,44 @@ nonzero.
 - **3D camera rigs & projection:** `Camera3DRig` plus `Camera3D::project_to_canvas` and `Camera3D::unproject_ray`.
 - **Procedural audio & cue queue (`mp_audio`):** `AdsrEnvelope`, `tone_sweep`, and `noise_burst` 48 kHz stereo builders, plus bounded zero-alloc `AudioCueQueue`.
 - **Web 3D hosts (`mp_web`):** `mp_web::{start_3d, start_hybrid_3d_with_setup, DrawList3D}` for multi-object WebGPU/WebGL2 hybrid 3D apps with device-recovery setup hooks.
+- **Async Web render stages (`mp_runtime`, `mp_web`, `mp_render_2d`):** `GamePlugin::render_stage_async`, `mp_web::{start_2d_with_stage_async, start_3d_with_stage_async}`, and `Renderer2D::new_sync` for non-blocking browser GPU initialization.
+- **Mouse delta, pointer lock & secondary pointer:** Per-tick `mouse_delta` and pointer-lock API across `mp_runtime`/`mp_web`/`mp_desktop` (with `Locked` → `Confined` fallback, focus-loss/Escape release), plus desktop right-click mapped to pointer ID `1` (`SECONDARY_POINTER_ID`).
+- **Hybrid 3D scenes & ECS mutators (`mp_render_3d`, `mp_schema`, `mp_runtime`):** Deterministic 3rd-person `SpringArm3D` (orbit, shoulder offset, cover collision), optional `Mesh3D`/`Camera3D`/`Custom` JSON components (bounded), `with_component`/`update_component`/`ecs`/`mp_world` helpers, `CollisionWorld::rebuild_from_app`, and `ShapeSdf` `"rect"` alias.
+
+## Wave 6–13 Runtime APIs & Cookbook Gotchas
+
+- **Plugin setup & input ownership:** Perform asset loading and entity spawning in `GamePlugin::register` using scene paths relative to the asset source. Use `PointerOwnership` with explicit re-arming, `PRIMARY_POINTER_ID = 0`, `cursor_pos()`, `wheel_delta()`, `GamepadState`, and configurable Escape capture (`set_capture_escape` / `capture_escape`).
+- **Core `GameApp` & rendering helpers:**
+  - Entities & text: `GameApp::{set_visible, is_visible, set_component, set_text, spawn_prefab, particles_mut, measure_text, measure_text_with_font, is_headless}`.
+  - UI & modals: `GameApp::{ui_widget_name, ui_widget_id, ui_open_modal, set_exclusive_modals, exclusive_modals, click_ui_widget}` and optional `UiThemeDef::font` for named UI fonts (falls back to `first_font()`).
+  - Persistence & audio: `GameApp::{save_persistent, load_persistent, seek_music}` and `AudioHandle::play_music`.
+  - Isometric & tilemap helpers: `IsoGrid` (`IsoProjection::{Diamond, Staggered}`, `tile_to_screen`, `screen_to_tile`, `iso_depth_key`, `for_each_in_square`, `for_each_in_radius`), `GameApp::{tile_at, set_tile, apply_y_sort}`, and `y_sort_depth`.
+  - Physics, serialization & visuals: `mp_physics_2d::move_and_slide`, `RigidBody2D` `gravity_override`, `is_sensor`/`layer`/`ccd`/`sleeping` (`with_sensor`, `with_layer`, `with_ccd`, `wake`), `PhysicsWorld2D::{trigger_events, raycast_into, point_into, sweep_into, contacts_into}`, `PhysicsConfig::sleep_enabled`, `mp_core::serde_array`, `ShapeKind::{Ellipse, Hexagon}`, `SpriteOptions { additive, depth_hint }`, `cube_unit()`, textured particles via `EmitterSpec::with_atlas_frame` + `GameApp::resolve_atlas_frame`, explicit scene loading via `GameApp::from_scene_path_with_plugin`, and one-call headless screenshots via `mp_runner::snap_app`.
+  - Gameplay, input, lifecycle & spatial audio: `PathFollower<N>`, `CooldownTimer`, `MovingPlatform` (`carry_rider`), `PlatformerFeel` (`apply_jump_cut`), `ActionMap` (`InputBinding`), `GameApp::{hit_test_entities_into, phase, previous_phase, ticks_in_phase, set_phase, is_playing, register_serialized_resource, snapshot_serialized_resources, restore_serialized_resources, set_music_looping}`, `MusicStream::{from_bytes, set_looping}`, `mp_audio::{compute_spatial_2d, compute_spatial_3d, AttenuationModel, SpatialAudioConfig, SpatialMix}`, and Luau `mp.keys_pressed()`.
+- **Common gotchas:**
+  - `hecs` 0.11 queries use `query::<(Entity, &T)>()` directly (not `.iter()` on entity-less tuples when you need the `Entity` handle).
+  - Anchor HUD elements in `ScreenSpace` so camera pan/zoom never shifts them off-screen.
+  - Pair baked `.atlas.rgba` runtime textures with their preview `.png` only during authoring; runtime loaders read `.rgba`.
+  - Web crate vs lib name: the Cargo package is `mindpalace-web`, while the Rust library target is `mp_web`.
+  - Never call `present_headless_ui` inside gameplay fixed-tick systems — use `styled_ui_for` for read-only snapshots/diagnostics.
+
+## Wave 16 Runtime & 3D Helpers
+
+- **Borrow-free touch copy & visibility groups (`mp_runtime`):** `GameApp::copy_touches_into(&mut [TouchEvent]) -> usize`, `EntityGroup(u16)`, `set_entity_group`, `entities_in_group_into`, and `set_group_visible`.
+- **Zero-alloc scalar tweens & canvas coordinates (`mp_runtime`):** `Tween`, `TweenLoop` (`Once`, `Loop`, `PingPong`), `ScalarTweenPool<N>` (`tween_pool::TweenPool<N>`), and `CanvasSpace` (`world_to_canvas`, `canvas_to_world`, `size_to_canvas`, `size_to_world`).
+- **Declarative physics bridge & 3D sweep (`mp_runtime`, `mp_core`, `mp_render_3d`):** `Physics2dBridge<B>` (`sync_scene_colliders`, `link_dynamic`, `write_back_transforms`) and `move_and_slide_3d` / `SlideResult3` (`X -> Z -> Y` axis-separated AABB resolution).
+- **Headless desktop/runner ALSA opt-out:** `mindpalace-desktop` and `mindpalace-runner` gate `cpal`/ALSA behind default-on `desktop-cpal`; build with `--no-default-features` for headless Linux CI.
+
+## Wave 17 Game-Feel, Drawable Textures, Localization & Input Helpers
+
+- **Game-Feel & Accessibility Kit (`mp_runtime::feel` / `mp_runtime::prelude`):** `GameFeelConfig` (`reduced_motion`, `flash_intensity`, `max_hitstop_ticks`), volume-preserving `SquashSpring`, tick-locked `HitFlash`, decaying `Knockback`, and non-stacking `GameApp::request_hitstop_max(ticks)`.
+- **2.5D Drop Shadows (`mp_runtime::grid::drop_shadow`):** `DropShadow` and `drop_shadow_for_height` deterministically shrink and fade elliptical ground shadows with height.
+- **CPU-Writable Textures & Sprite Hit-Flash (`mp_render_2d`, `mp_schema`):** `DrawableTexture2D` (`1..=4096` RGBA8, zero `wgpu::`, dirty tracking, `clear`, `set_pixel`, `get_pixel`, `fill_rect`, `fill_circle`, `blit_rgba`) and `SpriteOptions::flash_color` (`[r, g, b, mix]`) wired into `QuadInstance::set_flash_color`.
+- **Virtual Joystick & Buttons (`mp_mobile_kit`):** Zero-alloc `VirtualJoystick` (fixed/floating, deadzone-remapped unit vector) and 4-slot `ActionButtonCluster`.
+- **Localization (`mp_runtime::locale`):** `StringTable` (`BTreeMap`-backed JSON loader, `tr`, `tr_plural`, `missing_keys`), exact CLDR 6-category Arabic `plural_category`, and placeholder-safe `pseudolocalize`.
+
+## Wave 18 Web Audio, UI Wrapping & Procgen
+
+- **Hybrid 3D Web Audio (`mp_web::hybrid`):** Mirrors `mp_web::host` with gesture-driven WebAudio unlock and per-frame `audio::pump_audio`.
+- **Multi-line UI Text Wrapping (`mp_schema::widgets::TextDef`, `mp_runtime::ui`, `mp_runtime::font_access`):** Optional `TextDef::wrap: bool` (`skip_serializing_if = "is_false"`, `schemars(skip)`) renders multi-line word-wrapped text bounded and vertically clamped to the widget rect, and `GameApp::measure_paragraph_height(text, size, max_width, line_height) -> Option<(usize, f32)>`.
+- **Auto-Tile & Seeded Noise (`mp_runtime::grid::procgen`):** Zero-alloc `BLOB47_COUNT`, `blob47_mask`, `blob47_tile_index`, `hash_grid_2d`, `value_noise_2d`, and `fbm_2d`.

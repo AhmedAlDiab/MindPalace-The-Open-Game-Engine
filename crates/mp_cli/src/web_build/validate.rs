@@ -49,13 +49,15 @@ pub(crate) fn run(
     let is_single_file = html_opt.as_deref().is_some_and(looks_single_file);
 
     if !has_manifest_file && !is_single_file {
-        return emit_err(
-            EXIT_INVALID_PATH,
-            dir,
-            &[format!("could not read {}", manifest_path.display())],
-            json_output,
-            verbose,
-        );
+        let msg = if root.join("mindpalace.toml").is_file() && html_opt.is_none() {
+            format!(
+                "could not read {} (this looks like a project root; pass the built web bundle directory, e.g. dist/web)",
+                manifest_path.display()
+            )
+        } else {
+            format!("could not read {}", manifest_path.display())
+        };
+        return emit_err(EXIT_INVALID_PATH, dir, &[msg], json_output, verbose);
     }
 
     let mut errors = Vec::new();
@@ -77,7 +79,8 @@ pub(crate) fn run(
         if let Err(failure) = effective_portal.verify_external_urls(html) {
             errors.push(format!("index.html: {}", failure.excerpt.join("; ")));
         }
-        let lower = html.to_ascii_lowercase();
+        let cleaned = super::url_scan::strip_html_comments_and_script_comments(html);
+        let lower = cleaned.to_ascii_lowercase();
         if lower.contains("\"//") || lower.contains("'//") {
             errors.push("index.html: contains disallowed protocol-relative URL".to_owned());
         }
@@ -185,6 +188,8 @@ fn detect_portal(root: &Path, html: &str) -> PortalTarget {
         PortalTarget::Poki
     } else if hay.contains("name: \"crazygames\"") {
         PortalTarget::CrazyGames
+    } else if hay.contains("name: \"youtube\"") {
+        PortalTarget::YouTube
     } else if hay.contains("name: \"itch\"") {
         PortalTarget::Itch
     } else {
@@ -245,4 +250,39 @@ fn emit_err(
         }
     }
     Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_only_resolves_bundle_assets_relative_to_target_dir_not_cwd() {
+        let bundle = std::env::temp_dir().join(format!("mp-web-val-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bundle);
+        std::fs::create_dir_all(bundle.join("scenes")).unwrap();
+        std::fs::write(bundle.join("scenes/main.scene.json"), "{}").unwrap();
+        std::fs::write(bundle.join("game.js"), "export default async function() {}").unwrap();
+        std::fs::write(bundle.join("game_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::write(
+            bundle.join("index.html"),
+            "<!doctype html><html><head><link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg viewBox='0 0 16 16'%3E%3C/svg%3E\"></head><body><script type=\"module\">import('./game.js');</script></body></html>",
+        )
+        .unwrap();
+        let manifest = json!({
+            "format": mp_web::MANIFEST_FORMAT,
+            "project_id": "com.example.valdir",
+            "scene": "scenes/main.scene.json",
+            "assets": ["scenes/main.scene.json"],
+        });
+        std::fs::write(
+            bundle.join(mp_web::DEFAULT_MANIFEST_PATH),
+            serde_json::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        let code = run(&bundle, PortalTarget::None, false, false).unwrap();
+        assert_eq!(code, 0);
+        let _ = std::fs::remove_dir_all(&bundle);
+    }
 }

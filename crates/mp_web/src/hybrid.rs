@@ -9,9 +9,11 @@ use mp_audio::{AudioHandle, ClipBank};
 use mp_platform::AssetSource;
 use mp_render::GpuBackend;
 use mp_render_2d::{QuadInstance, fit_viewport};
-use mp_render_3d::{MaterialId, MeshSlice3D, Renderer3D};
+use mp_render_3d::Renderer3D;
 use mp_runtime::GameApp;
 use web_sys::Window;
+
+pub use crate::hybrid_types::{Hybrid3DFrame, Hybrid3DView};
 
 use crate::audio;
 use crate::backend::selected_backend;
@@ -24,87 +26,6 @@ use crate::hybrid_render::HybridRenderHost;
 use crate::input::{CanvasMapping, InputBindings, InputState};
 use crate::platform::{self, BrowserPlatform};
 use crate::portal_bridge::{self, PortalLifecycleAction, PortalLifecycleState};
-
-/// Per-frame callback view of the hybrid renderer.
-pub struct Hybrid3DView<'a> {
-    /// Loaded MSDF font used for the 2D HUD overlay.
-    pub font: &'a mp_render_2d::Font,
-    /// Texture slot bound to [`Self::font`].
-    pub font_slot: u32,
-    /// Default unit cube mesh slice owned by the active [`Renderer3D`].
-    pub default_mesh: MeshSlice3D,
-    /// Default material identifier owned by the active [`Renderer3D`].
-    pub default_material: MaterialId,
-    /// Current backing-store canvas width in pixels.
-    pub width: u32,
-    /// Current backing-store canvas height in pixels.
-    pub height: u32,
-    /// Clamped frame delta time in seconds.
-    pub delta_seconds: f32,
-}
-
-/// Uniforms, optional multi-object draw list, and clear colour returned by a
-/// hybrid 3D frame callback.
-pub struct Hybrid3DFrame {
-    /// Camera and lighting uniform block for the 3D stage.
-    pub scene: mp_render_3d::SceneUniform,
-    /// Per-object transform uniform block for the single-object 3D mesh path.
-    pub object: mp_render_3d::ObjectUniform,
-    /// Optional 3D camera used when rendering [`Self::draw_list`] (defaults to
-    /// [`mp_render_3d::Camera3D::default`]).
-    pub camera: Option<mp_render_3d::Camera3D>,
-    /// Optional directional light used when rendering [`Self::draw_list`]
-    /// (defaults to [`mp_render_3d::DirectionalLight::default`]).
-    pub light: Option<mp_render_3d::DirectionalLight>,
-    /// Optional multi-object draw list rendered via `Renderer3D::draw_list`.
-    pub draw_list: Option<mp_render_3d::DrawList3D>,
-    /// Background clear colour for the colour attachment.
-    pub clear_color: mp_render::Color,
-}
-
-impl Hybrid3DFrame {
-    /// Construct a single-object hybrid frame from pre-built uniforms.
-    pub fn single(
-        scene: mp_render_3d::SceneUniform,
-        object: mp_render_3d::ObjectUniform,
-        clear_color: mp_render::Color,
-    ) -> Self {
-        Self {
-            scene,
-            object,
-            camera: None,
-            light: None,
-            draw_list: None,
-            clear_color,
-        }
-    }
-
-    /// Construct a multi-object hybrid frame backed by a [`mp_render_3d::DrawList3D`].
-    ///
-    /// The active viewport aspect ratio is applied when submitting the frame in
-    /// the hybrid render host.
-    pub fn from_draw_list(
-        camera: mp_render_3d::Camera3D,
-        light: mp_render_3d::DirectionalLight,
-        draw_list: mp_render_3d::DrawList3D,
-        clear_color: mp_render::Color,
-    ) -> Self {
-        let scene = mp_render_3d::SceneUniform::new(&camera, 1.0, &light);
-        Self {
-            scene,
-            object: mp_render_3d::ObjectUniform::new(
-                mp_render_3d::camera::IDENTITY,
-                [1.0, 1.0, 1.0, 1.0],
-                32.0,
-                0.5,
-            ),
-            camera: Some(camera),
-            light: Some(light),
-            draw_list: Some(draw_list),
-            clear_color,
-        }
-    }
-}
 
 /// Start the hybrid 3D browser host with default options.
 pub fn start_hybrid_3d<F>(font_path: &str, mut frame: F) -> Result<(), wasm_bindgen::JsValue>
@@ -209,6 +130,7 @@ where
         &mut setup,
     )
     .await?;
+    let canvas = render.canvas().clone();
     let clamped = host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
     if clamped != physical {
         physical = clamped;
@@ -216,11 +138,17 @@ where
     }
     let bridge = audio::create_bridge()?;
     let unlock_bridge = Rc::clone(&bridge);
+    let input_state = Rc::new(RefCell::new(InputState::new()));
+    let gesture_state = Rc::clone(&input_state);
+    let gesture_canvas = canvas.clone();
     let unlock_audio: Rc<dyn Fn()> = Rc::new(move || {
         let _ = unlock_bridge.unlock();
+        if gesture_state.borrow().look.should_request_on_gesture() {
+            crate::pointer_lock::request_pointer_lock(&gesture_canvas);
+        }
     });
-    let input_state = Rc::new(RefCell::new(InputState::new()));
     let _bindings = InputBindings::new(&window, &canvas, Rc::clone(&input_state), unlock_audio)?;
+    let _look = crate::pointer_lock::LookListeners::new(&window, &canvas, Rc::clone(&input_state))?;
     let mut portal_lifecycle = PortalLifecycleState::new();
     if matches!(
         portal_lifecycle.on_resume(),
@@ -235,6 +163,9 @@ where
         let timestamp = host::next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
         portal_bridge::sync_portal_visibility(&window, &mut app, &mut portal_lifecycle);
+        if window.document().is_some_and(|doc| doc.hidden()) {
+            input_state.borrow_mut().look.on_blur_or_hidden();
+        }
         let next_physical =
             host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
         if next_physical != physical {
@@ -248,10 +179,24 @@ where
             canvas_w as f32 / canvas_h.max(1) as f32,
         );
         let mapping = CanvasMapping::new(physical, viewport, [canvas_w as f32, canvas_h as f32]);
-        let (touches, key_actions) = {
+        let (touches, key_actions, cursor, wheel) = {
             let mut input = input_state.borrow_mut();
-            (input.take_touches(&mapping), input.take_key_actions())
+            (
+                input.take_touches(&mapping),
+                input.take_key_actions(),
+                input.take_cursor(&mapping),
+                input.take_wheel(),
+            )
         };
+        if wheel != [0.0, 0.0] {
+            app.on_wheel(wheel[0], wheel[1]);
+        }
+        if let Some(update) = cursor {
+            match update {
+                Some([x, y]) => app.on_cursor_move(x, y),
+                None => app.clear_cursor(),
+            }
+        }
         for action in key_actions {
             match action {
                 crate::keyboard_core::KeyAction::Down(code) => app.on_key_down(&code),
@@ -259,6 +204,8 @@ where
                 crate::keyboard_core::KeyAction::Blur => app.clear_keys(),
             }
         }
+        crate::pointer_lock::sync_frame(&window, &canvas, &input_state, &mut app);
+        crate::gamepad::poll_gamepads(&window, &mut app);
         for touch in touches {
             app.push_touch_event(touch);
         }

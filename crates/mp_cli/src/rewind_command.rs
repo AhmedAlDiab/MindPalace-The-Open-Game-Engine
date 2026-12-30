@@ -45,6 +45,8 @@ pub struct Options {
     pub watch: Option<String>,
     /// Optional output PNG path rendered at target tick `T`.
     pub snap_out: Option<PathBuf>,
+    /// Optional explicit tick pair `(tick_a, tick_b)` to emit a compact state diff.
+    pub diff: Option<(u64, u64)>,
     /// Emit machine-readable compact JSON.
     pub json: bool,
     /// Include full frame diffs up to the JSON ceiling.
@@ -82,13 +84,20 @@ pub fn run(options: Options) -> Result<u8, CliError> {
     };
     let (seed, date, mut app, script) = load_app(&run_opts)?;
     let ticks = sampled_ticks(options.at, options.window, options.step);
-    let wanted: BTreeSet<u64> = ticks.iter().copied().collect();
+    let max_tick = options
+        .diff
+        .map_or(options.at, |(a, b)| options.at.max(a).max(b));
+    let mut wanted: BTreeSet<u64> = ticks.iter().copied().collect();
+    if let Some((a, b)) = options.diff {
+        wanted.insert(a);
+        wanted.insert(b);
+    }
     let mut replay = Replay::new(&mut app, script);
-    let mut snapshots = Vec::with_capacity(ticks.len());
+    let mut snapshots = Vec::with_capacity(wanted.len());
     if wanted.contains(&0) {
         snapshots.push((0, app.snapshot()));
     }
-    for tick in 1..=options.at {
+    for tick in 1..=max_tick {
         replay.step(&mut app);
         if wanted.contains(&tick) {
             snapshots.push((tick, app.snapshot()));
@@ -126,6 +135,20 @@ pub fn run(options: Options) -> Result<u8, CliError> {
     if let Some(ref w) = options.watch {
         payload["watch"] = json!(w);
     }
+    if let Some((tick_a, tick_b)) = options.diff {
+        let snap_a = snapshots.iter().find(|(t, _)| *t == tick_a).map(|(_, s)| s);
+        let snap_b = snapshots.iter().find(|(t, _)| *t == tick_b).map(|(_, s)| s);
+        if let (Some(a), Some(b)) = (snap_a, snap_b) {
+            let d = crate::diagnostic::diff_snapshots(a, b);
+            payload["diff"] = json!({
+                "from": tick_a,
+                "to": tick_b,
+                "changed": d.total > 0,
+                "total": d.total,
+                "first": d.first,
+            });
+        }
+    }
     fit_rewind_json(&mut payload);
     if options.json {
         crate::print_json_with(&payload, options.verbose);
@@ -157,6 +180,9 @@ fn sampled_ticks(target: u64, window: u64, step: u64) -> Vec<u64> {
             break;
         }
         out.push(target - offset);
+    }
+    if out.is_empty() {
+        out.push(target);
     }
     out.reverse();
     out
@@ -207,4 +233,16 @@ fn load_app(options: &RunOptions) -> Result<LoadedApp, CliError> {
     .map_err(|e| CliError::validation(e.to_string()))?;
     app.set_utc_date_override(Some(date));
     Ok((seed, date, app, script))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sampled_ticks;
+
+    #[test]
+    fn window_one_at_tick_zero_includes_tick_zero() {
+        assert_eq!(sampled_ticks(0, 1, 1), vec![0]);
+        assert_eq!(sampled_ticks(10, 1, 1), vec![10]);
+        assert_eq!(sampled_ticks(10, 3, 4), vec![2, 6, 10]);
+    }
 }

@@ -68,7 +68,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::with_children(style, children)
         }
         WidgetDef::Text(text) => {
-            widgets.push_sized_text(index, &text.text, Some(text.size));
+            widgets.push_sized_wrapped_text(index, &text.text, Some(text.size), text.wrap);
             let mut style =
                 UIStyle::sized(text.width.unwrap_or(0.0), text.height.unwrap_or(text.size));
             style.width = text.width;

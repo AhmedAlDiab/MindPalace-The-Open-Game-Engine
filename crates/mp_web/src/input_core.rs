@@ -19,118 +19,14 @@ impl PointerPhase {
     }
 }
 
-/// Logical viewport rectangle in physical pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ViewportBox {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
+#[path = "input_viewport.rs"]
+mod viewport;
 
-/// Fit a content rectangle with `content_aspect` (width / height) inside `(width, height)`.
-pub(crate) fn fit_viewport_box(width: u32, height: u32, content_aspect: f32) -> ViewportBox {
-    let width = width as f32;
-    let height = height.max(1) as f32;
-    let aspect = if content_aspect.is_finite() && content_aspect > 0.0 {
-        content_aspect
-    } else {
-        1.0
-    };
-    let window_aspect = width / height;
-    if window_aspect > aspect {
-        let content_width = height * aspect;
-        ViewportBox {
-            x: (width - content_width) * 0.5,
-            y: 0.0,
-            width: content_width,
-            height,
-        }
-    } else {
-        let content_height = width / aspect;
-        ViewportBox {
-            x: 0.0,
-            y: (height - content_height) * 0.5,
-            width,
-            height: content_height,
-        }
-    }
-}
-
-/// Layout state used to convert canvas physical pixels into logical touches.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CanvasMapping {
-    pub physical: [u32; 2],
-    pub viewport: ViewportBox,
-    pub canvas_size: [f32; 2],
-}
-
-impl CanvasMapping {
-    pub(crate) fn new(physical: [u32; 2], viewport: ViewportBox, canvas_size: [f32; 2]) -> Self {
-        Self {
-            physical,
-            viewport,
-            canvas_size,
-        }
-    }
-
-    /// Map a canvas-local physical pixel point through the letterboxed viewport.
-    pub(crate) fn map_physical(&self, x: f32, y: f32) -> Option<[f32; 2]> {
-        map_through_viewport(self.physical, self.viewport, self.canvas_size, x, y)
-    }
-
-    /// Map a queued pointer sample using the backing-store dimensions recorded with it.
-    pub(crate) fn map_for_backing(
-        &self,
-        backing_size: [u32; 2],
-        physical: [f32; 2],
-    ) -> Option<[f32; 2]> {
-        if backing_size[0] > 0 && backing_size[1] > 0 && backing_size != self.physical {
-            let aspect = self.canvas_size[0] / self.canvas_size[1].max(1.0);
-            let recorded_vp = fit_viewport_box(backing_size[0], backing_size[1], aspect);
-            return map_through_viewport(
-                backing_size,
-                recorded_vp,
-                self.canvas_size,
-                physical[0],
-                physical[1],
-            );
-        }
-        self.map_physical(physical[0], physical[1])
-    }
-}
-
-fn map_through_viewport(
-    physical: [u32; 2],
-    viewport: ViewportBox,
-    canvas_size: [f32; 2],
-    x: f32,
-    y: f32,
-) -> Option<[f32; 2]> {
-    if physical[0] == 0
-        || physical[1] == 0
-        || !x.is_finite()
-        || !y.is_finite()
-        || !viewport.x.is_finite()
-        || !viewport.y.is_finite()
-        || !viewport.width.is_finite()
-        || !viewport.height.is_finite()
-        || viewport.width <= 0.0
-        || viewport.height <= 0.0
-        || !canvas_size[0].is_finite()
-        || !canvas_size[1].is_finite()
-        || canvas_size[0] <= 0.0
-        || canvas_size[1] <= 0.0
-    {
-        return None;
-    }
-    let lx = (x - viewport.x) / viewport.width * canvas_size[0];
-    let ly = (y - viewport.y) / viewport.height * canvas_size[1];
-    if !lx.is_finite() || !ly.is_finite() {
-        return None;
-    }
-    Some([lx.clamp(0.0, canvas_size[0]), ly.clamp(0.0, canvas_size[1])])
-}
+pub(crate) use viewport::CanvasMapping;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use viewport::ViewportBox;
+#[cfg(test)]
+pub(crate) use viewport::fit_viewport_box;
 
 /// Raw pointer event captured together with its backing-store dimensions.
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +36,7 @@ pub(crate) struct RawPointer {
     pub physical: [f32; 2],
     pub backing_size: [u32; 2],
     pub timestamp_us: u64,
+    pub is_primary: bool,
 }
 
 /// Mapped touch sample emitted to the runtime.
@@ -152,11 +49,23 @@ pub(crate) struct MappedTouch {
     pub timestamp_us: u64,
 }
 
+/// Pending hover-cursor update for the browser host.
+#[derive(Clone, Copy, Debug)]
+enum CursorUpdate {
+    Moved {
+        physical: [f32; 2],
+        backing_size: [u32; 2],
+    },
+    Cleared,
+}
+
 /// Bounded pending pointer queue that never evicts active `Up`/`Cancel` releases.
 #[derive(Default)]
 pub(crate) struct PointerQueue {
     pending: VecDeque<RawPointer>,
     active: BTreeMap<u32, RawPointer>,
+    dom_to_logical: BTreeMap<u32, u32>,
+    cursor: Option<CursorUpdate>,
 }
 
 impl PointerQueue {
@@ -164,19 +73,50 @@ impl PointerQueue {
         Self::default()
     }
 
-    pub(crate) fn pointer_down(&mut self, raw: RawPointer) {
+    fn normalize_id(&mut self, dom_id: u32, is_primary: bool, allocate: bool) -> u32 {
+        if let Some(&logical) = self.dom_to_logical.get(&dom_id) {
+            return logical;
+        }
+        if !allocate {
+            return if is_primary { 0 } else { dom_id };
+        }
+        let primary_taken = self.dom_to_logical.values().any(|&id| id == 0);
+        let logical = if is_primary && !primary_taken {
+            0
+        } else {
+            let mut candidate = 1u32;
+            while self.dom_to_logical.values().any(|&id| id == candidate) {
+                candidate = candidate.saturating_add(1);
+            }
+            candidate
+        };
+        self.dom_to_logical.insert(dom_id, logical);
+        logical
+    }
+
+    pub(crate) fn pointer_down(&mut self, mut raw: RawPointer) {
         if self.pending.len() >= MAX_PENDING && !self.evict_non_terminal() {
             // Do not evict terminal releases or strand an active pointer id.
             return;
         }
+        let dom_id = raw.pointer_id;
+        raw.pointer_id = self.normalize_id(dom_id, raw.is_primary, true);
         self.active.insert(raw.pointer_id, raw);
         self.pending.push_back(raw);
     }
 
-    pub(crate) fn pointer_move(&mut self, raw: RawPointer) {
-        if !self.active.contains_key(&raw.pointer_id) {
+    pub(crate) fn pointer_move(&mut self, mut raw: RawPointer) {
+        if raw.is_primary {
+            self.cursor = Some(CursorUpdate::Moved {
+                physical: raw.physical,
+                backing_size: raw.backing_size,
+            });
+        }
+        let logical_id = self.normalize_id(raw.pointer_id, raw.is_primary, false);
+        if !self.active.contains_key(&logical_id) {
             return;
         }
+        raw.pointer_id = logical_id;
         self.active.insert(raw.pointer_id, raw);
         for item in self.pending.iter_mut().rev() {
             if item.pointer_id == raw.pointer_id {
@@ -202,20 +142,42 @@ impl PointerQueue {
         self.pending.push_back(raw);
     }
 
-    pub(crate) fn pointer_up(&mut self, raw: RawPointer) {
-        if self.active.remove(&raw.pointer_id).is_some() {
+    pub(crate) fn pointer_up(&mut self, mut raw: RawPointer) {
+        let dom_id = raw.pointer_id;
+        let logical_id = self.dom_to_logical.remove(&dom_id).unwrap_or(dom_id);
+        if self.active.remove(&logical_id).is_some() {
+            raw.pointer_id = logical_id;
             self.push_terminal(raw);
         }
     }
 
-    pub(crate) fn pointer_cancel(&mut self, raw: RawPointer) {
-        if self.active.remove(&raw.pointer_id).is_some() {
+    pub(crate) fn pointer_cancel(&mut self, mut raw: RawPointer) {
+        let dom_id = raw.pointer_id;
+        let logical_id = self.dom_to_logical.remove(&dom_id).unwrap_or(dom_id);
+        if self.active.remove(&logical_id).is_some() {
+            raw.pointer_id = logical_id;
             self.push_terminal(raw);
+        }
+    }
+
+    pub(crate) fn cursor_leave(&mut self) {
+        self.cursor = Some(CursorUpdate::Cleared);
+    }
+
+    pub(crate) fn take_cursor(&mut self, mapping: &CanvasMapping) -> Option<Option<[f32; 2]>> {
+        match self.cursor.take()? {
+            CursorUpdate::Moved {
+                physical,
+                backing_size,
+            } => mapping.map_for_backing(backing_size, physical).map(Some),
+            CursorUpdate::Cleared => Some(None),
         }
     }
 
     /// Emit a terminal `Cancel` for every currently active pointer (e.g. on blur).
     pub(crate) fn cancel_all(&mut self) {
+        self.dom_to_logical.clear();
+        self.cursor = Some(CursorUpdate::Cleared);
         let active = std::mem::take(&mut self.active);
         for (_, mut last) in active {
             last.phase = PointerPhase::Cancel;

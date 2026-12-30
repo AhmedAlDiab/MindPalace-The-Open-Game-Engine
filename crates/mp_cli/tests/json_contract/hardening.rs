@@ -56,3 +56,93 @@ fn manifest_main_scene_cannot_escape_project() {
     }
     std::fs::remove_dir_all(parent).unwrap();
 }
+
+#[test]
+fn sim_notes_data_only_when_scripting_enabled_and_snap_applies_input() {
+    let dir = fixture_dir("c2-sim-snap-input");
+    write(
+        &dir.join("mindpalace.toml"),
+        "[project]\nname='scr'\nmain_scene='scenes/main.scene.json'\n[features]\nscripting=true\n",
+    );
+    let scene = dir.join("scenes/main.scene.json");
+    std::fs::create_dir_all(scene.parent().unwrap()).unwrap();
+    write(
+        &scene,
+        r#"{"version":1,"name":"s","canvas":{"width":64,"height":64,"background":[0.0,0.0,0.0,1.0]},"root_entities":[{"id":1,"name":"player","components":{"Transform":{"x":10.0,"y":10.0},"ShapeSdf":{"shape":"circle","size":[12.0,12.0],"fill":[1.0,0.2,0.2,1.0]}}}]}"#,
+    );
+    let sim_out = run(&["sim", dir.to_str().unwrap(), "--ticks", "1", "--json"]);
+    let sim_json = stdout_json(&sim_out);
+    assert_eq!(sim_out.status.code(), Some(0), "{sim_json}");
+    assert_eq!(sim_json["ok"], true);
+    assert!(
+        sim_json["state_hash"]
+            .as_str()
+            .is_some_and(|s| s.len() == 16)
+    );
+    assert!(
+        sim_json["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("data-only")),
+        "{sim_json}"
+    );
+
+    let input = dir.join("move.json");
+    write(
+        &input,
+        r#"{"events":[{"tick":1,"target":1,"x":48.0,"y":48.0,"phase":"down"}]}"#,
+    );
+    let base_png = dir.join("base.png");
+    let moved_png = dir.join("moved.png");
+    let base = run(&[
+        "snap",
+        "--scene",
+        scene.to_str().unwrap(),
+        "--tick",
+        "2",
+        "--out",
+        base_png.to_str().unwrap(),
+        "--json",
+    ]);
+    let moved = run(&[
+        "snap",
+        "--scene",
+        scene.to_str().unwrap(),
+        "--tick",
+        "2",
+        "--input",
+        input.to_str().unwrap(),
+        "--out",
+        moved_png.to_str().unwrap(),
+        "--json",
+    ]);
+    let base_j = stdout_json(&base);
+    let moved_j = stdout_json(&moved);
+    assert_eq!(base.status.code(), Some(0), "{base_j}");
+    assert_eq!(moved.status.code(), Some(0), "{moved_j}");
+    assert_ne!(base_j["state_hash"], moved_j["state_hash"]);
+    assert_ne!(
+        std::fs::read(&base_png).unwrap(),
+        std::fs::read(&moved_png).unwrap()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn script_check_single_file_reports_files_checked_and_skip_warning() {
+    let dir = fixture_dir("c2-script-check-single");
+    let file = dir.join("solo.luau");
+    write(&file, "--!strict\nreturn {}\n");
+    let out = run(&["script", "check", file.to_str().unwrap(), "--json"]);
+    let json = stdout_json(&out);
+    assert_eq!(out.status.code(), Some(0), "{json}");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["stage"]["files_checked"], 1, "{json}");
+    if json["luau_analyze"]["skipped"] == true {
+        assert_eq!(json["luau_analyze_skipped"], true, "{json}");
+        assert!(
+            json["warnings"].as_array().is_some_and(|w| !w.is_empty()),
+            "{json}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

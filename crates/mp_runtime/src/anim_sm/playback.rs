@@ -26,7 +26,9 @@ fn emit(
     len: &mut usize,
     dropped: &mut u32,
 ) {
-    let state = run.machine.get(run.state).unwrap();
+    let Ok(state) = run.machine.get(run.state) else {
+        return;
+    };
     let event = AnimEvent {
         entity: run.entity,
         state: run.state,
@@ -64,23 +66,33 @@ impl AnimSmPool {
                 run.entered = true;
             }
             loop {
-                let state = run.machine.get(run.state).unwrap();
+                let Ok(state) = run.machine.get(run.state) else {
+                    run.finished = true;
+                    break;
+                };
                 books.show(run.render, state.clip, run.frame);
-                if run.finished || state.speed == 0. {
+                if run.finished || !state.speed.is_finite() || state.speed <= 0. {
                     break;
                 }
-                let clip = books.clip(state.clip).unwrap();
+                let Some(clip) = books.clip(state.clip) else {
+                    run.finished = true;
+                    break;
+                };
+                if clip.frames.is_empty() || !clip.fps.is_finite() || clip.fps <= 0. {
+                    run.finished = true;
+                    break;
+                }
                 // Ceil prevents exceeding 256 frame boundaries in a 4x tick.
                 let period = ((60. * (1u64 << 32) as f64)
                     / (f64::from(clip.fps) * f64::from(state.speed)))
                 .ceil()
                 .min(u64::MAX as f64) as u64;
-                let needed = period - run.elapsed;
+                let needed = period.saturating_sub(run.elapsed);
                 if remaining < needed {
-                    run.elapsed += remaining;
+                    run.elapsed = run.elapsed.saturating_add(remaining);
                     break;
                 }
-                remaining -= needed;
+                remaining = remaining.saturating_sub(needed);
                 run.elapsed = 0;
                 if run.frame + 1 < clip.frames.len() {
                     run.frame += 1;

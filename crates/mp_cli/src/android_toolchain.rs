@@ -155,6 +155,45 @@ pub(crate) fn validate_ndk_dir(ndk: Option<PathBuf>) -> Result<PathBuf, String> 
     Ok(path)
 }
 
+/// Probe `<ndk>/toolchains/llvm/prebuilt/<host>/bin` for `aarch64-linux-android27-clang++`
+/// and `llvm-ar`, returning an actionable error when either tool is missing.
+pub(crate) fn probe_ndk_llvm_tools(ndk: &Path) -> Result<(), String> {
+    let prebuilt = ndk.join("toolchains/llvm/prebuilt");
+    if !prebuilt.is_dir() {
+        return Err(format!(
+            "Android NDK LLVM prebuilt directory missing under {}: reinstall NDK 28.2.13676358 or verify ANDROID_NDK_HOME",
+            ndk.display()
+        ));
+    }
+    let hosts: Vec<PathBuf> = std::fs::read_dir(&prebuilt)
+        .map_err(|e| format!("failed to read {}: {e}", prebuilt.display()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    if hosts.is_empty() {
+        return Err(format!(
+            "Android NDK LLVM prebuilt host directory missing under {}: reinstall NDK 28.2.13676358",
+            prebuilt.display()
+        ));
+    }
+    let has_tools = hosts.iter().any(|host| {
+        let bin = host.join("bin");
+        let clang = bin.join("aarch64-linux-android27-clang++").is_file()
+            || bin.join("aarch64-linux-android27-clang++.cmd").is_file();
+        let ar = bin.join("llvm-ar").is_file() || bin.join("llvm-ar.exe").is_file();
+        clang && ar
+    });
+    if has_tools {
+        Ok(())
+    } else {
+        Err(format!(
+            "Android NDK LLVM tools (aarch64-linux-android27-clang++, llvm-ar) missing under {}: reinstall NDK 28.2.13676358 or verify ANDROID_NDK_HOME",
+            prebuilt.display()
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct SdkVersion {
     core: Vec<u32>,

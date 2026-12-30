@@ -7,8 +7,8 @@ use mp_runtime::ui::{WidgetKind, prepare_ui, styled_ui_for, ui_diagnostics_for};
 use mp_runtime::viewport::{canvas_to_physical_scale, physical_to_canvas_scale};
 use mp_runtime::{GameApp, GamePlugin};
 use mp_tools::snap_matrix::{
-    DEFAULT_PROFILES, MatrixProfile, MatrixProfileReport, TextAuditInput, WidgetAuditInput,
-    collect_matrix_violations,
+    MatrixProfile, MatrixProfileReport, TextAuditInput, WidgetAuditInput,
+    collect_matrix_violations, profiles_for_orientation,
 };
 use serde_json::json;
 
@@ -46,10 +46,15 @@ pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), Run
         app.run_ticks(tick);
     }
 
+    let orientation =
+        mp_tools::manifest::Manifest::load(&mp_platform::assets::project_root(scene_path))
+            .map(|m| m.game.orientation)
+            .unwrap_or_else(|_| "portrait".to_owned());
+    let profiles = profiles_for_orientation(&orientation);
     let base_safe_area = app.safe_area();
-    let mut reports = Vec::with_capacity(DEFAULT_PROFILES.len());
+    let mut reports = Vec::with_capacity(profiles.len());
     let mut total_violations = 0usize;
-    for profile in DEFAULT_PROFILES {
+    for &profile in profiles {
         let report = evaluate_profile(&mut app, canvas, base_safe_area, profile);
         total_violations += report.violation_count;
         reports.push(report);
@@ -121,6 +126,12 @@ fn evaluate_profile(
         .iter()
         .filter_map(|w| {
             let slot = tree.widgets().slot(w.widget)?;
+            if tree.node_hidden(slot.node)
+                || tree.inside_closed_modal(slot.node)
+                || (slot.kind == WidgetKind::Modal && !tree.widgets().modal_is_open(w.widget))
+            {
+                return None;
+            }
             let target = w
                 .name
                 .clone()
@@ -135,7 +146,10 @@ fn evaluate_profile(
                     slot.kind,
                     WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Slider
                 ),
-                container: matches!(slot.kind, WidgetKind::Modal | WidgetKind::ScrollContainer),
+                container: matches!(
+                    slot.kind,
+                    WidgetKind::Modal | WidgetKind::ScrollContainer | WidgetKind::Panel
+                ),
                 disabled: slot.disabled,
                 has_label: !slot.label.is_empty(),
                 font_px: theme.font_size * theme.font_scale,

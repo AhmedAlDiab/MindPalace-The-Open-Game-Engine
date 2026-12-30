@@ -23,7 +23,14 @@ command -v curl >/dev/null 2>&1 || die "curl is required"
 command -v tar >/dev/null 2>&1 || die "tar is required"
 
 if [ "$MP_VERSION" = "latest" ]; then
-  tag="$(curl -fsSL "https://api.github.com/repos/${MP_REPO}/releases/latest" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  tag="$(curl -fsSL "https://api.github.com/repos/${MP_REPO}/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+  if [ -z "$tag" ]; then
+    # Fallback when the GitHub REST API rate-limits (HTTP 403/429).
+    location="$(curl -fsSI "https://github.com/${MP_REPO}/releases/latest" 2>/dev/null | tr -d '\r' | sed -n 's/^[Ll]ocation:[[:space:]]*//p' | head -n 1 || true)"
+    case "$location" in
+      */releases/tag/*) tag="${location##*/releases/tag/}" ;;
+    esac
+  fi
   [ -n "$tag" ] || die "could not resolve latest release tag from ${MP_REPO}"
 else
   tag="$MP_VERSION"

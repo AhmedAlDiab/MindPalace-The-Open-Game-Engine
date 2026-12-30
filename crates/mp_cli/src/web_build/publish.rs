@@ -55,6 +55,8 @@ pub(crate) fn finish_stage(
     plan: &ProjectPlan,
     wasm_bytes: u64,
     portal: super::portal::PortalTarget,
+    no_shell: bool,
+    compress_assets: bool,
 ) -> Result<BundleMetrics, Failure> {
     debug_assert!(
         plan.out_name
@@ -84,7 +86,41 @@ pub(crate) fn finish_stage(
     }
     let mut asset_paths = plan.assets.clone();
     asset_paths.sort();
+    let mut staged_manifest = plan.manifest.clone();
+    let mut manifest_assets = Vec::with_capacity(asset_paths.len());
     for asset in &asset_paths {
+        let source = super::fs_walk::join_segments(root, asset);
+        let should_gz = compress_assets && asset.to_ascii_lowercase().ends_with(".rgba");
+        if should_gz
+            && let Ok(raw) = fs::read(&source)
+            && {
+                let gz = super::gzip::compress(&raw);
+                if gz.len() < raw.len() {
+                    let gz_name = format!("{asset}.gz");
+                    let destination = super::fs_walk::join_segments(stage, &gz_name);
+                    if let Some(parent) = destination.parent() {
+                        fs::create_dir_all(parent).map_err(|error| {
+                            Failure::new(
+                                ErrorClass::Publish,
+                                format!("could not create directory for `{gz_name}`: {error}"),
+                            )
+                        })?;
+                    }
+                    fs::write(&destination, gz).map_err(|error| {
+                        Failure::new(
+                            ErrorClass::Publish,
+                            format!("could not write `{gz_name}`: {error}"),
+                        )
+                    })?;
+                    manifest_assets.push(gz_name);
+                    true
+                } else {
+                    false
+                }
+            }
+        {
+            continue;
+        }
         let destination = super::fs_walk::join_segments(stage, asset);
         match fs::symlink_metadata(&destination) {
             Ok(_) => {
@@ -101,10 +137,12 @@ pub(crate) fn finish_stage(
                 ));
             }
         }
-        let source = super::fs_walk::join_segments(root, asset);
         copy_asset(&source, &destination, asset)?;
+        manifest_assets.push(asset.clone());
     }
-    let manifest_text = serde_json::to_string_pretty(&plan.manifest).map_err(|error| {
+    manifest_assets.sort();
+    staged_manifest.assets = manifest_assets;
+    let manifest_text = serde_json::to_string_pretty(&staged_manifest).map_err(|error| {
         Failure::new(
             ErrorClass::Publish,
             format!("could not serialize web manifest: {error}"),
@@ -126,81 +164,24 @@ pub(crate) fn finish_stage(
             )
         })?;
     }
-    let portal_tags = portal.html_script_tags();
-    let html = format!(
-        "<!doctype html>\n\
-         <html lang=\"en\">\n\
-         <head>\n\
-         <meta charset=\"utf-8\">\n\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <style>\n\
-         html, body {{ margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }}\n\
-         #{canvas_id} {{ display: block; width: 100vw; height: 100vh; background: #000; touch-action: none; }}\n\
-         </style>\n\
-         </head>\n\
-         <body>\n\
-         <canvas id=\"{canvas_id}\"></canvas>\n\
-         {portal_tags}<script type=\"module\">\n\
-         const ERROR_STYLE = \"position:fixed;left:0;right:0;bottom:0;z-index:2147483647;margin:0;padding:12px 16px;max-height:50vh;overflow:auto;color:#ff5555;background:#000;font:13px/1.4 monospace;white-space:pre-wrap;word-break:break-word;\";\n\
-         function showBootError(err) {{\n\
-           console.error(err);\n\
-           const message = err && err.stack ? String(err.stack) : String(err);\n\
-           document.documentElement.setAttribute(\"data-mp-state\", \"error\");\n\
-           const canvas = document.getElementById(\"{canvas_id}\");\n\
-           if (canvas) canvas.dataset.mpState = \"error\";\n\
-           let el = document.getElementById(\"mp-web-error\");\n\
-           if (!el) {{\n\
-             el = document.createElement(\"pre\");\n\
-             el.id = \"mp-web-error\";\n\
-             el.setAttribute(\"style\", ERROR_STYLE);\n\
-             if (document.body) document.body.appendChild(el);\n\
-           }}\n\
-           el.textContent = formatBootError(message);\n\
-         }}\n\
-         function formatBootError(message) {{\n\
-           const lower = String(message).toLowerCase();\n\
-           if (location.protocol === \"file:\") {{\n\
-             return \"WebAssembly cannot boot reliably from file://. Serve this bundle over HTTP with `mp preview --port 8080` instead.\\n\\n\" + message;\n\
-           }}\n\
-           if (lower.includes(\"wasm-unsafe-eval\") || lower.includes(\"unsafe-eval\") || lower.includes(\"content security policy\") || lower.includes(\"compileerror\")) {{\n\
-             return \"WebAssembly was blocked by Content Security Policy (missing wasm-unsafe-eval / unsafe-eval) or failed to compile. Serve via `mp preview --port 8080` or an HTTP server with WASM allowed.\\n\\n\" + message;\n\
-           }}\n\
-           return message;\n\
-         }}\n\
-         if (location.protocol === \"file:\") {{\n\
-           showBootError(\"Opened via file:// protocol. Use `mp preview --port 8080` or a local HTTP server.\");\n\
-         }}\n\
-         window.addEventListener(\"error\", (ev) => {{\n\
-           if (!document.getElementById(\"mp-web-error\")) showBootError(ev.error || ev.message);\n\
-         }});\n\
-         window.addEventListener(\"unhandledrejection\", (ev) => {{\n\
-           if (!document.getElementById(\"mp-web-error\")) showBootError(ev.reason);\n\
-         }});\n\
-         try {{\n\
-           const mod = await import('./{out_name}.js');\n\
-           const init = mod && mod.default;\n\
-           if (typeof init !== \"function\") {{\n\
-             throw new Error(\"missing default wasm init export in ./{out_name}.js\");\n\
-           }}\n\
-           await init();\n\
-         }} catch (err) {{\n\
-           showBootError(err);\n\
-         }}\n\
-         </script>\n\
-         </body>\n\
-         </html>\n",
-        canvas_id = mp_web::DEFAULT_CANVAS_ID,
-        out_name = plan.out_name,
-    );
-    portal.verify_external_urls(&html)?;
-    let html_path = stage.join("index.html");
-    fs::write(&html_path, html).map_err(|error| {
-        Failure::new(
-            ErrorClass::Publish,
-            format!("could not write {}: {error}", html_path.display()),
-        )
-    })?;
+    if !no_shell {
+        let portal_tags = portal.html_script_tags();
+        let html = super::html::render_multifile_html(
+            mp_web::DEFAULT_CANVAS_ID,
+            &plan.out_name,
+            &portal_tags,
+        );
+        portal.verify_external_urls(&html)?;
+        let html_path = stage.join("index.html");
+        fs::write(&html_path, html).map_err(|error| {
+            Failure::new(
+                ErrorClass::Publish,
+                format!("could not write {}: {error}", html_path.display()),
+            )
+        })?;
+    }
     let (bundle_bytes, bundle_file_count) = super::fs_walk::stage_inventory(stage)?;
+    portal.verify_submission_limits(bundle_file_count, bundle_bytes)?;
     Ok(BundleMetrics {
         wasm_bytes,
         bundle_bytes,

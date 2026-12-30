@@ -18,8 +18,8 @@ fn mcp_tools_matches_capabilities_and_budget() {
         .unwrap()
         .replace("\r\n", "\n");
     assert!(
-        tools_text.len() <= 8_192,
-        "schema {} B > 8,192 B",
+        tools_text.len() <= 8_192 - 256,
+        "schema {} B exceeds 7,936 B (256 B headroom lock)",
         tools_text.len()
     );
     let tools: Vec<serde_json::Value> = serde_json::from_str(&tools_text).unwrap();
@@ -49,6 +49,7 @@ fn mcp_tools_matches_capabilities_and_budget() {
         ("mp_budget", "budget"),
         ("mp_check", "check"),
         ("mp_diff", "diff"),
+        ("mp_graph", "graph query"),
         ("mp_perceive", "perceive"),
         ("mp_playtest", "playtest"),
         ("mp_scene_patch", "scene patch"),
@@ -95,7 +96,7 @@ fn mcp_stdio_handles_initialize_list_and_tool_call() {
     assert_eq!(lines[0]["id"], 1);
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "mp");
     assert_eq!(lines[1]["id"], 2);
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 12);
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 13);
     assert_eq!(lines[2]["id"], 3);
     assert_eq!(lines[2]["result"]["isError"], false);
     let body: serde_json::Value =
@@ -156,8 +157,8 @@ fn mcp_tools_carry_explicit_safety_annotations_within_ceiling() {
         .unwrap()
         .replace("\r\n", "\n");
     assert!(
-        tools_text.len() <= 8_192,
-        "schema {} B > 8,192 B",
+        tools_text.len() <= 8_192 - 256,
+        "schema {} B exceeds 7,936 B (256 B headroom lock)",
         tools_text.len()
     );
     let tools: Vec<serde_json::Value> = serde_json::from_str(&tools_text).unwrap();
@@ -628,7 +629,7 @@ fn mcp_rejects_oversized_stdin_line_and_recovers() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["error"]["code"], -32600);
     assert_eq!(lines[1]["id"], 2);
-    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 12);
+    assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 13);
     let tools_len = serde_json::to_string_pretty(&lines[1]["result"]["tools"])
         .unwrap()
         .len();

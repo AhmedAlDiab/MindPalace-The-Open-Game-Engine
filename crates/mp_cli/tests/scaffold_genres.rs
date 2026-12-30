@@ -140,3 +140,40 @@ fn rust_and_3d_templates_emit_wasm32_web_entrypoints() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[test]
+fn mp_new_supports_orientation_and_canvas_overrides() {
+    let root = temp_dir("layout-override");
+    let _ = std::fs::remove_dir_all(&root);
+    let out = Command::new(env!("CARGO_BIN_EXE_mp"))
+        .args([
+            "new",
+            root.to_str().unwrap(),
+            "--template",
+            "empty",
+            "--orientation",
+            "landscape",
+            "--canvas",
+            "960x544",
+            "--json",
+        ])
+        .output()
+        .expect("run mp new");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let manifest = std::fs::read_to_string(root.join("mindpalace.toml")).unwrap();
+    assert!(
+        manifest.contains("orientation = \"landscape\""),
+        "{manifest}"
+    );
+    let scene: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("scenes/main.scene.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(scene["canvas"]["width"], 960);
+    assert_eq!(scene["canvas"]["height"], 544);
+    let _ = std::fs::remove_dir_all(&root);
+}

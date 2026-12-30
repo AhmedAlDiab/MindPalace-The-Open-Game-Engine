@@ -7,12 +7,17 @@
 #![deny(missing_docs)]
 
 pub mod body;
+mod ccd_sleep;
 mod clip;
 pub mod joint;
 pub mod material;
 pub mod narrowphase;
+mod queries_geom;
+pub mod queries_into;
+pub mod sensor;
 pub mod shape;
 pub mod solver;
+pub mod sweep;
 mod vec2;
 mod warm_start;
 pub mod well;
@@ -26,11 +31,14 @@ pub use material::{
     MaterialTable, SharedMaterial, composite_body_properties, polygon_density_properties,
 };
 pub use narrowphase::{Contact2D, ContactManifold, collide_bodies};
+pub use queries_into::{ContactEvent2D, RaycastHit2D, SweepHit2D};
+pub use sensor::{MAX_SENSOR_PAIRS, MAX_TRIGGER_EVENTS, TriggerEvent, TriggerEventKind};
 pub use shape::{ColliderShape, ConvexPolygon2D, MAX_POLY_VERTS, ShapeError};
 pub use solver::{
     solve_contact_position, solve_contact_velocity, solve_contact_velocity_with_materials,
     sort_contacts, warm_start_contact,
 };
+pub use sweep::{Aabb2, SlideResult, move_and_slide};
 pub use well::{Falloff, GravityWell2D, MIN_SOFTENING_EPS, WellId, apply_gravity_well};
 pub use world::{
     MAX_BODIES, MAX_CONTACTS, MAX_JOINTS, MAX_POSITION_ITERATIONS, MAX_VELOCITY_ITERATIONS,

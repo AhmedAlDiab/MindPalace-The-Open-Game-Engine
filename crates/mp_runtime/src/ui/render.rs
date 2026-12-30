@@ -283,6 +283,7 @@ fn draw_label(
     text: &str,
     size: Option<f32>,
     color: [f32; 4],
+    wrap: bool,
     out: &mut QuadBatch,
 ) {
     let Some(font) = ctx.font else { return };
@@ -290,13 +291,24 @@ fn draw_label(
         return;
     }
     let size = (size.unwrap_or(ctx.theme.font_size) * ctx.theme.font_scale).max(1.0);
-    let opts = TextLayoutOptions {
-        max_width: Some((rect.width - 2.0 * ctx.theme.spacing).max(1.0)),
-        max_height: Some(rect.height.max(1.0)),
-        align: mp_schema::TextAlign::Center,
-        wrap: false,
-        ellipsis: true,
-        min_scale: 0.5,
+    let opts = if wrap {
+        TextLayoutOptions {
+            max_width: Some((rect.width - 2.0 * ctx.theme.spacing).max(1.0)),
+            max_height: Some(rect.height.max(1.0)),
+            align: mp_schema::TextAlign::Center,
+            wrap: true,
+            ellipsis: false,
+            min_scale: 1.0,
+        }
+    } else {
+        TextLayoutOptions {
+            max_width: Some((rect.width - 2.0 * ctx.theme.spacing).max(1.0)),
+            max_height: Some(rect.height.max(1.0)),
+            align: mp_schema::TextAlign::Center,
+            wrap: false,
+            ellipsis: true,
+            min_scale: 0.5,
+        }
     };
     let before = out.len();
     let metrics = layout_text_opts_into(
@@ -311,7 +323,16 @@ fn draw_label(
         out.instances_vec_mut(),
     );
     if metrics.bounds[3] > 0.0 {
-        let dy = rect.center()[1] - (metrics.bounds[1] + metrics.bounds[3] * 0.5);
+        let mut dy = rect.center()[1] - (metrics.bounds[1] + metrics.bounds[3] * 0.5);
+        if wrap {
+            let min_dy = rect.y - metrics.bounds[1];
+            let max_dy = (rect.y + rect.height) - (metrics.bounds[1] + metrics.bounds[3]);
+            dy = if min_dy <= max_dy {
+                dy.clamp(min_dy, max_dy)
+            } else {
+                min_dy
+            };
+        }
         for quad in &mut out.instances_vec_mut()[before..] {
             quad.model_matrix[13] += dy;
         }
@@ -334,6 +355,7 @@ fn emit_node(
                 text,
                 ctx.tree.widgets().text_size(node_id),
                 theme.text,
+                ctx.tree.widgets().text_wrap(node_id),
                 out,
             );
         }
@@ -386,10 +408,18 @@ fn emit_node(
                         width: (rect.width - (pad * 1.5 + side)).max(1.0),
                         height: rect.height,
                     };
-                    draw_label(ctx, label_rect, slot.label.as_str(), None, color, out);
+                    draw_label(
+                        ctx,
+                        label_rect,
+                        slot.label.as_str(),
+                        None,
+                        color,
+                        false,
+                        out,
+                    );
                 }
             } else {
-                draw_label(ctx, rect, slot.label.as_str(), None, color, out);
+                draw_label(ctx, rect, slot.label.as_str(), None, color, false, out);
             }
         }
         WidgetKind::Toggle => {
@@ -424,7 +454,15 @@ fn emit_node(
             } else {
                 theme.text
             };
-            draw_label(ctx, rect, slot.label.as_str(), None, label_color, out);
+            draw_label(
+                ctx,
+                rect,
+                slot.label.as_str(),
+                None,
+                label_color,
+                false,
+                out,
+            );
         }
         WidgetKind::Slider => {
             let r = rect.height * 0.5;
@@ -529,7 +567,7 @@ fn emit_node(
                 } else {
                     theme.text
                 };
-                draw_label(ctx, rect, buf.as_str(), None, color, out);
+                draw_label(ctx, rect, buf.as_str(), None, color, false, out);
             }
         }
         WidgetKind::Gauge => {
@@ -576,7 +614,7 @@ fn emit_node(
                 } else {
                     theme.text
                 };
-                draw_label(ctx, rect, buf.as_str(), None, color, out);
+                draw_label(ctx, rect, buf.as_str(), None, color, false, out);
             }
         }
         WidgetKind::Badge => {
@@ -593,7 +631,7 @@ fn emit_node(
                 [1.0; 4]
             };
             let size = Some((rect.height * 0.6).max(8.0));
-            draw_label(ctx, rect, slot.label.as_str(), size, color, out);
+            draw_label(ctx, rect, slot.label.as_str(), size, color, false, out);
         }
         WidgetKind::RadialDial => {
             let center = rect.center();
@@ -639,7 +677,7 @@ fn emit_node(
                 } else {
                     theme.text
                 };
-                draw_label(ctx, rect, buf.as_str(), None, color, out);
+                draw_label(ctx, rect, buf.as_str(), None, color, false, out);
             }
         }
         WidgetKind::ScrollContainer => {
@@ -696,6 +734,10 @@ fn emit_node(
         WidgetKind::Modal => {}
     }
 }
+
+#[cfg(test)]
+#[path = "render_wrap_tests.rs"]
+mod wrap_tests;
 
 #[test]
 fn large_text_runs_preserve_semantic_layer_order() {

@@ -1,9 +1,17 @@
 //! Resource creation, format mapping, and command submission for the 2D web host.
 
-use mp_render::{FrameStatus, RenderManager, TextureFormat};
+use mp_render::{FrameStatus, RenderManager, TextureFormat, WgpuBackend};
 use mp_render_2d::{CameraView, QuadBatch, Renderer2D, ViewportRect};
-use mp_runtime::{GameApp, RenderStage};
+use mp_runtime::{GameApp, GamePlugin, RenderStage};
 use web_sys::HtmlCanvasElement;
+
+/// Boxed future returned by an async browser render-stage factory.
+pub(crate) type AsyncStageFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<Box<dyn RenderStage>>, String>>>,
+>;
+
+/// Factory invoked on startup, format rebuild, and device recovery to create a render stage.
+pub(crate) type AsyncStageFactory = Box<dyn FnMut(WgpuBackend, TextureFormat) -> AsyncStageFuture>;
 
 use crate::WebBackend;
 use crate::WebError;
@@ -13,6 +21,7 @@ use crate::ui_draw::draw_ui_passes;
 /// Initialized WebGPU manager, 2D renderer, retained textures, and error scope.
 pub(crate) struct Resources {
     pub(crate) manager: RenderManager,
+    pub(crate) canvas: HtmlCanvasElement,
     pub(crate) renderer: Renderer2D,
     pub(crate) format: TextureFormat,
     pub(crate) textures: TextureCache,
@@ -27,16 +36,12 @@ pub(crate) async fn build_resources(
     app: &GameApp,
     backend: WebBackend,
 ) -> Result<Resources, WebError> {
-    let mut manager = RenderManager::new_browser(backend.into()).await;
-    manager
-        .init_canvas(canvas, width, height)
-        .await
-        .map_err(|error| {
-            WebError::new(format!(
-                "webgpu canvas initialization failed for backend {}: {error}",
-                backend.as_str()
-            ))
-        })?;
+    let (manager, canvas) =
+        crate::backend_init::init_browser_manager(canvas, width, height, backend).await?;
+    let active = manager
+        .gpu()
+        .map(|gpu| crate::dom::backend_label(gpu.adapter.get_info().backend, backend))
+        .unwrap_or_else(|| backend.as_str());
     let error_scope = manager
         .gpu()
         .map(|gpu| {
@@ -53,10 +58,12 @@ pub(crate) async fn build_resources(
         .unwrap_or(0);
     let format = manager
         .surface_texture_format()
-        .ok_or_else(|| WebError::new("webgpu surface has no configured format"))?;
-    let mut backend = manager
-        .backend()
-        .ok_or_else(|| WebError::new("webgpu backend unavailable after canvas initialization"))?;
+        .ok_or_else(|| WebError::new(format!("{active} surface has no configured format")))?;
+    let mut backend = manager.backend().ok_or_else(|| {
+        WebError::new(format!(
+            "{active} backend unavailable after canvas initialization"
+        ))
+    })?;
     let mut renderer = Renderer2D::new_async(&mut backend, format)
         .await
         .map_err(|error| WebError::new(format!("2D renderer initialization failed: {error}")))?;
@@ -74,11 +81,53 @@ pub(crate) async fn build_resources(
     }
     Ok(Resources {
         manager,
+        canvas,
         renderer,
         format,
         textures,
         error_scope,
     })
+}
+
+/// Build the optional render stage via an explicit async factory or `GamePlugin::render_stage_async`.
+pub(crate) async fn build_render_stage(
+    manager: &RenderManager,
+    format: TextureFormat,
+    error_scope: u64,
+    plugin: Option<&dyn GamePlugin>,
+    stage_factory: Option<&mut AsyncStageFactory>,
+) -> Result<Option<Box<dyn RenderStage>>, WebError> {
+    let Some(mut backend) = manager.backend() else {
+        return Ok(None);
+    };
+    let stage = if let Some(factory) = stage_factory {
+        factory(backend, format).await.map_err(|error| {
+            WebError::new(format!("render stage initialization failed: {error}"))
+        })?
+    } else if let Some(plugin) = plugin {
+        plugin
+            .render_stage_async(mp_render::AsyncBackend::Wgpu(&mut backend), format)
+            .await
+    } else {
+        None
+    };
+    if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
+        return Err(WebError::new(format!("gpu validation error: {error}")));
+    }
+    Ok(stage)
+}
+
+/// Return any uncaptured GPU error or browser depth-target failure.
+pub(crate) fn visible_failure(manager: &RenderManager, error_scope: u64) -> Option<WebError> {
+    if let Some(error) = mp_render::take_gpu_error_for(error_scope) {
+        return Some(WebError::new(format!("gpu validation error: {error}")));
+    }
+    if manager.gpu().is_some_and(|gpu| gpu.take_depth_failed()) {
+        return Some(WebError::new(
+            "depth target failure reported by the browser GPU context",
+        ));
+    }
+    None
 }
 
 /// Convert a reported `wgpu::TextureFormat` into the engine's `TextureFormat`.

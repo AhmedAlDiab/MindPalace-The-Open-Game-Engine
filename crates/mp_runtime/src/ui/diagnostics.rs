@@ -329,6 +329,20 @@ pub fn diagnose_ui(
             continue;
         }
         let kind = kind_name(slot.kind);
+        if slot.kind == WidgetKind::Modal && !tree.widgets().modal_is_open(widget) {
+            diag.widgets.push(UiWidgetDiag {
+                widget,
+                name: tree.widgets().name_for_widget(widget).map(str::to_owned),
+                kind,
+                rect: [0.0; 4],
+                truncated: false,
+                overflowed: false,
+                out_of_bounds: false,
+                disabled: slot.disabled,
+                open: Some(false),
+            });
+            continue;
+        }
         if tree.pin_state(slot.node).0 {
             warn(&mut diag, format!("widget {widget} ({kind}) pin offscreen"));
             continue;

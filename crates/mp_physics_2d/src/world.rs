@@ -1,9 +1,11 @@
 //! Fixed-capacity deterministic 2D physics world (`0` heap allocs during `step`).
 
 use crate::body::{BodyId, BodyType, RigidBody2D};
+use crate::ccd_sleep;
 use crate::joint::{JointId, PinJoint2D, solve_pin_joint, warm_start_pin_joint};
 use crate::material::{MaterialId, MaterialTable, SharedMaterial};
 use crate::narrowphase::{Contact2D, collide_bodies};
+use crate::sensor::{SensorTracker, TriggerEvent};
 use crate::solver::{
     solve_contact_position, solve_contact_velocity_with_materials, sort_contacts,
     warm_start_contact,
@@ -35,6 +37,14 @@ pub struct PhysicsConfig {
     pub position_iterations: u8,
     /// When `true` (default), overflowing `MAX_CONTACTS` triggers a `debug_assert!`.
     pub debug_assert_on_overflow: bool,
+    /// When `true`, dynamic bodies below velocity thresholds sleep deterministically (`false` by default).
+    pub sleep_enabled: bool,
+    /// Linear speed ceiling (units/s) below which a dynamic body counts toward sleeping.
+    pub sleep_linear_threshold: f32,
+    /// Angular speed ceiling (rad/s) below which a dynamic body counts toward sleeping.
+    pub sleep_angular_threshold: f32,
+    /// Consecutive calm ticks required before entering sleep.
+    pub sleep_ticks_threshold: u16,
 }
 
 impl Default for PhysicsConfig {
@@ -44,6 +54,10 @@ impl Default for PhysicsConfig {
             velocity_iterations: 8,
             position_iterations: 3,
             debug_assert_on_overflow: true,
+            sleep_enabled: false,
+            sleep_linear_threshold: 2.0,
+            sleep_angular_threshold: 0.05,
+            sleep_ticks_threshold: 30,
         }
     }
 }
@@ -61,6 +75,7 @@ pub struct PhysicsWorld2D {
     contact_cache: ContactCache,
     body_index: Box<BodyIndex>,
     sweep: Box<SweepScratch>,
+    sensors: SensorTracker,
     contact_count: usize,
     dropped_contacts: u32,
     next_body_id: Option<u32>,
@@ -97,6 +112,7 @@ impl PhysicsWorld2D {
             contact_cache: ContactCache::new(),
             body_index: Box::new(BodyIndex::new()),
             sweep: Box::new([(0usize, [0.0_f32; 2], [0.0_f32; 2]); MAX_BODIES]),
+            sensors: SensorTracker::new(),
             contact_count: 0,
             dropped_contacts: 0,
             next_body_id: Some(1),
@@ -247,6 +263,15 @@ impl PhysicsWorld2D {
         &self.contacts[..self.contact_count]
     }
 
+    /// Deterministic sensor/trigger events emitted during the most recent `step`.
+    pub fn trigger_events(&self) -> &[TriggerEvent] {
+        self.sensors.events()
+    }
+
+    pub(crate) fn bodies_slice(&self) -> &[Option<RigidBody2D>; MAX_BODIES] {
+        &self.bodies
+    }
+
     /// Contacts dropped during the last `step` because `MAX_CONTACTS` was full.
     /// Manifolds are never split in half.
     pub fn dropped_contacts(&self) -> u32 {
@@ -277,12 +302,21 @@ impl PhysicsWorld2D {
 
         // 1. Apply gravity + wells and integrate velocities.
         for body in self.bodies.iter_mut().flatten() {
-            if body.body_type == BodyType::Dynamic {
+            if body.body_type == BodyType::Dynamic && !body.sleeping {
                 for well in self.wells.iter().flatten() {
                     apply_gravity_well(well, body);
                 }
-                body.vel[0] += (body.force[0] * body.inv_mass + gx * body.gravity_scale) * dt;
-                body.vel[1] += (body.force[1] * body.inv_mass + gy * body.gravity_scale) * dt;
+                let (bgx, bgy) = match body.gravity_override {
+                    Some([ox, oy]) if ox.is_finite() && oy.is_finite() => (ox, oy),
+                    _ => (gx, gy),
+                };
+                let gscale = if body.gravity_scale.is_finite() {
+                    body.gravity_scale
+                } else {
+                    0.0
+                };
+                body.vel[0] += (body.force[0] * body.inv_mass + bgx * gscale) * dt;
+                body.vel[1] += (body.force[1] * body.inv_mass + bgy * gscale) * dt;
                 body.ang_vel += body.torque * body.inv_inertia * dt;
                 let ld = (1.0 - body.linear_damping * dt).clamp(0.0, 1.0);
                 let ad = (1.0 - body.angular_damping * dt).clamp(0.0, 1.0);
@@ -295,6 +329,7 @@ impl PhysicsWorld2D {
         // 2. Zero-alloc 1D sort-and-sweep broadphase + narrowphase contact detection.
         self.contact_count = 0;
         self.dropped_contacts = 0;
+        self.sensors.begin_step();
         let mut live = 0usize;
         for i in 0..MAX_BODIES {
             let Some(body) = self.bodies[i] else { continue };
@@ -320,6 +355,15 @@ impl PhysicsWorld2D {
                 let Some(b) = self.bodies[j] else { continue };
                 let (first, second) = if a.id <= b.id { (a, b) } else { (b, a) };
                 if let Some(m) = collide_bodies(&first, &second) {
+                    if first.is_sensor || second.is_sensor {
+                        if first.is_sensor {
+                            self.sensors.record_pair(first.id, second.id);
+                        }
+                        if second.is_sensor {
+                            self.sensors.record_pair(second.id, first.id);
+                        }
+                        continue;
+                    }
                     let needed = (m.count as usize).min(2);
                     if self.contact_count + needed <= MAX_CONTACTS {
                         self.contact_count += m.push_into(&mut self.contacts[self.contact_count..]);
@@ -329,6 +373,7 @@ impl PhysicsWorld2D {
                 }
             }
         }
+        self.sensors.finalize_step();
         if self.config.debug_assert_on_overflow {
             debug_assert!(
                 self.dropped_contacts == 0,
@@ -340,6 +385,13 @@ impl PhysicsWorld2D {
         self.contact_cache
             .warm_start(&mut self.contacts[..self.contact_count]);
         self.body_index.rebuild(&self.bodies);
+        if self.config.sleep_enabled {
+            ccd_sleep::wake_contact_partners(
+                &mut self.bodies,
+                &self.contacts[..self.contact_count],
+                &self.body_index,
+            );
+        }
 
         // 3. Warm-start contacts and pin joints before sequential velocity iterations.
         for ci in 0..self.contact_count {
@@ -417,13 +469,8 @@ impl PhysicsWorld2D {
         self.contact_cache
             .store(&self.contacts[..self.contact_count]);
 
-        // 5. Integrate positions.
-        for body in self.bodies.iter_mut().flatten() {
-            if body.body_type != BodyType::Static {
-                body.integrate_pose(dt);
-            }
-            body.clear_forces();
-        }
+        // 5. Integrate positions (swept CCD for opt-in `ccd` bodies).
+        ccd_sleep::integrate_with_ccd(&mut self.bodies, dt);
 
         // 6. Positional correction iterations.
         let pos_iters = self
@@ -444,6 +491,9 @@ impl PhysicsWorld2D {
                 }
             }
         }
+
+        // 7. Opt-in deterministic body sleeping.
+        ccd_sleep::update_sleeping(&mut self.bodies, &self.config);
     }
 
     /// Deterministic FNV-1a state hash over active body kinematics in canonical `BodyId` order.
@@ -511,5 +561,28 @@ mod tests {
         assert_eq!(world.add_pin_joint(self_joint), None);
         let missing_joint = PinJoint2D::new(JointId(0), a, BodyId(999), [0.0, 0.0], [0.0, 0.0]);
         assert_eq!(world.add_pin_joint(missing_joint), None);
+    }
+
+    #[test]
+    fn per_body_gravity_scale_and_override_apply_independently() {
+        let mut world = PhysicsWorld2D::new(PhysicsConfig {
+            gravity: [0.0, -10.0],
+            ..PhysicsConfig::default()
+        });
+        let shape = ColliderShape::Circle { radius: 0.5 };
+        let b_default =
+            RigidBody2D::new_dynamic(BodyId(0), shape, Material2D::default(), [0.0, 0.0], 0.0)
+                .unwrap();
+        let b_half = b_default.with_gravity_scale(0.5);
+        let b_override = b_default.with_gravity_override([4.0, 2.0]);
+        let id_def = world.add_body(b_default).unwrap();
+        let id_half = world.add_body(b_half).unwrap();
+        let id_ovr = world.add_body(b_override).unwrap();
+
+        world.step(1.0);
+        assert!((world.body(id_def).unwrap().vel[1] - -10.0).abs() < 1e-4);
+        assert!((world.body(id_half).unwrap().vel[1] - -5.0).abs() < 1e-4);
+        assert!((world.body(id_ovr).unwrap().vel[0] - 4.0).abs() < 1e-4);
+        assert!((world.body(id_ovr).unwrap().vel[1] - 2.0).abs() < 1e-4);
     }
 }

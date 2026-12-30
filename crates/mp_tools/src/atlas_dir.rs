@@ -67,8 +67,12 @@ pub fn bake_atlas_directory(
         let decoded = image::open(path)
             .map_err(|error| format!("could not decode {}: {error}", path.display()))?
             .into_rgba8();
-        let (source_w, source_h) = (decoded.width(), decoded.height());
-        let pixels = decoded.into_raw();
+        let (source_w, source_h, pixels) = crate::bake::scale_rgba_nearest(
+            decoded.width(),
+            decoded.height(),
+            decoded.into_raw(),
+            options.scale,
+        )?;
         let (x, y, w, h) = if options.trim {
             trim_bounds(&pixels, source_w, source_h)
         } else {
@@ -79,8 +83,13 @@ pub fn bake_atlas_directory(
             trimmed_count += 1;
         }
         if w.max(h) > options.max_size - border {
+            let hint = if options.max_size <= 2048 {
+                " (retry with --max-size 4096)"
+            } else {
+                ""
+            };
             return Err(format!(
-                "{name} exceeds atlas size including padding and extrusion"
+                "{name} exceeds atlas size including padding and extrusion{hint}"
             ));
         }
         let stride = source_w as usize;
@@ -108,7 +117,14 @@ pub fn bake_atlas_directory(
         });
     }
 
-    let (atlas_w, atlas_h, placements) = pack(&rects, options.max_size, options.pot)?;
+    let (atlas_w, atlas_h, placements) =
+        pack(&rects, options.max_size, options.pot).map_err(|err| {
+            if options.max_size <= 2048 {
+                format!("{err} (retry with --max-size 4096)")
+            } else {
+                err
+            }
+        })?;
 
     let mut rgba = vec![0u8; atlas_w as usize * atlas_h as usize * 4];
     let mut frames = BTreeMap::new();
@@ -161,6 +177,11 @@ pub fn bake_atlas_directory(
     write_parent(&raw_path)?;
     std::fs::write(&raw_path, &rgba)
         .map_err(|error| format!("could not write {}: {error}", raw_path.display()))?;
+    if let Some(preview_path) = options.preview_png.as_ref() {
+        write_parent(preview_path)?;
+        crate::write_png(preview_path, atlas_w, atlas_h, &rgba)
+            .map_err(|error| format!("could not write {}: {error}", preview_path.display()))?;
+    }
 
     let meta = AtlasMeta {
         version: 1,
@@ -171,6 +192,7 @@ pub fn bake_atlas_directory(
             .to_owned(),
         width: atlas_w,
         height: atlas_h,
+        filter: options.filter,
         frames,
     };
     write_json(&json_path, &meta)?;

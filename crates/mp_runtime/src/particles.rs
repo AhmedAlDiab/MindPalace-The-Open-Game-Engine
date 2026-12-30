@@ -28,6 +28,19 @@ pub struct EmitterSpec {
     pub end_color: [f32; 4],
     /// Particles emitted per second; `0.0` disables automatic emission.
     pub rate: f32,
+    /// Optional normalized atlas UV rectangle `[u0, v0, u1, v1]` for textured particles.
+    pub uv_rect: Option<[f32; 4]>,
+    /// Optional texture slot bound to `uv_rect` when emitting sprite particles.
+    pub texture_slot: Option<u32>,
+}
+
+impl EmitterSpec {
+    /// Attach an atlas UV rectangle and texture slot so particles render as textured sprites.
+    pub const fn with_atlas_frame(mut self, uv_rect: [f32; 4], texture_slot: u32) -> Self {
+        self.uv_rect = Some(uv_rect);
+        self.texture_slot = Some(texture_slot);
+        self
+    }
 }
 
 impl Default for EmitterSpec {
@@ -41,6 +54,8 @@ impl Default for EmitterSpec {
             start_color: [1.0, 1.0, 1.0, 1.0],
             end_color: [1.0, 1.0, 1.0, 0.0],
             rate: 0.0,
+            uv_rect: None,
+            texture_slot: None,
         }
     }
 }
@@ -57,6 +72,7 @@ struct Particle {
     start_color: [f32; 4],
     end_color: [f32; 4],
     gravity: [f32; 2],
+    atlas: Option<([f32; 4], u32)>,
 }
 
 impl Particle {
@@ -71,6 +87,7 @@ impl Particle {
         start_color: [0.0; 4],
         end_color: [0.0; 4],
         gravity: [0.0; 2],
+        atlas: None,
     };
 
     fn alpha(&self) -> f32 {
@@ -159,6 +176,7 @@ impl ParticlePool {
                 start_color: spec.start_color,
                 end_color: spec.end_color,
                 gravity: spec.gravity,
+                atlas: spec.uv_rect.zip(spec.texture_slot),
             };
             self.alive += 1;
             created += 1;
@@ -218,25 +236,30 @@ impl ParticlePool {
             if size <= 0.0 {
                 continue;
             }
-            let mut color = [0.0f32; 4];
-            for ((out, start), end) in color
-                .iter_mut()
-                .zip(particle.start_color)
-                .zip(particle.end_color)
-            {
-                *out = start + (end - start) * t;
-            }
+            let (s, e) = (particle.start_color, particle.end_color);
+            let mut color = [
+                s[0] + (e[0] - s[0]) * t,
+                s[1] + (e[1] - s[1]) * t,
+                s[2] + (e[2] - s[2]) * t,
+                s[3] + (e[3] - s[3]) * t,
+            ];
             color[3] *= particle.alpha();
-            out.push(QuadInstance::sdf_with_layer(
-                particle.position,
-                [size * 0.5, size * 0.5],
-                0.0,
-                size * 0.5,
-                crate::linear_rgba(color),
-                [0.0; 4],
-                0.0,
-                z_layer,
-            ));
+            let (rgba, half, p) = (crate::linear_rgba(color), size * 0.5, particle.position);
+            out.push(match particle.atlas {
+                Some((uv, slot)) => {
+                    QuadInstance::sprite(p, [size, size], 0.0, uv, rgba, slot, z_layer)
+                }
+                None => QuadInstance::sdf_with_layer(
+                    p,
+                    [half, half],
+                    0.0,
+                    half,
+                    rgba,
+                    [0.0; 4],
+                    0.0,
+                    z_layer,
+                ),
+            });
         }
     }
 
@@ -270,100 +293,5 @@ impl ParticlePool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn spec() -> EmitterSpec {
-        EmitterSpec {
-            lifetime: 0.5,
-            speed: [10.0, 20.0],
-            gravity: [0.0, 0.0],
-            start_size: 8.0,
-            end_size: 0.0,
-            start_color: [1.0, 1.0, 1.0, 1.0],
-            end_color: [1.0, 1.0, 1.0, 0.0],
-            rate: 0.0,
-        }
-    }
-
-    #[test]
-    fn burst_emits_and_expires() {
-        let mut pool = ParticlePool::new(7);
-        assert_eq!(pool.emit(&spec(), [0.0, 0.0], 10), 10);
-        assert_eq!(pool.alive(), 10);
-        pool.update(0.6);
-        assert_eq!(pool.alive(), 0);
-    }
-
-    #[test]
-    fn capacity_is_enforced() {
-        let mut pool = ParticlePool::new(7);
-        assert_eq!(pool.emit(&spec(), [0.0, 0.0], u16::MAX), MAX_PARTICLES);
-        assert_eq!(pool.emit(&spec(), [0.0, 0.0], 1), 0);
-    }
-
-    #[test]
-    fn quads_match_live_particles() {
-        let mut pool = ParticlePool::new(7);
-        pool.emit(&spec(), [10.0, 10.0], 5);
-        let mut batch = QuadBatch::with_capacity(16);
-        batch.clear();
-        pool.quads_into(&mut batch);
-        assert_eq!(batch.instances().len(), 5);
-    }
-
-    #[test]
-    fn same_seed_gives_the_same_positions() {
-        let mut first = ParticlePool::new(11);
-        let mut second = ParticlePool::new(11);
-        first.emit(&spec(), [0.0, 0.0], 4);
-        second.emit(&spec(), [0.0, 0.0], 4);
-        first.update(0.25);
-        second.update(0.25);
-        for index in 0..4 {
-            assert_eq!(
-                first.particles[index].position,
-                second.particles[index].position
-            );
-        }
-    }
-
-    #[test]
-    fn timed_emission_carries_the_remainder() {
-        let mut pool = ParticlePool::new(3);
-        let mut timed = spec();
-        timed.rate = 10.0;
-        pool.emit_timed(&timed, [0.0, 0.0], 0.05);
-        assert_eq!(pool.alive(), 0);
-        pool.emit_timed(&timed, [0.0, 0.0], 0.05);
-        assert_eq!(pool.alive(), 1);
-    }
-
-    #[test]
-    fn aabb_emission_samples_reproducibly_and_preserves_layer() {
-        let area = Aabb2d {
-            min: [10.0, 20.0],
-            max: [110.0, 220.0],
-        };
-        let mut first = ParticlePool::new(42);
-        let mut second = ParticlePool::new(42);
-        assert_eq!(first.emit_in_aabb(&spec(), &area, 32), 32);
-        assert_eq!(second.emit_in_aabb(&spec(), &area, 32), 32);
-        for (a, b) in first.particles.iter().zip(second.particles.iter()).take(32) {
-            assert_eq!(a.position, b.position);
-            assert!((10.0..=110.0).contains(&a.position[0]));
-            assert!((20.0..=220.0).contains(&a.position[1]));
-        }
-        assert!(
-            first
-                .particles
-                .iter()
-                .take(32)
-                .any(|p| p.position != area.center())
-        );
-        let mut quads = Vec::with_capacity(32);
-        first.emit_into_layer(&mut quads, 7.0);
-        assert_eq!(quads.len(), 32);
-        assert!(quads.iter().all(|q| q.params[2] == 7.0));
-    }
-}
+#[path = "particles_tests.rs"]
+mod tests;

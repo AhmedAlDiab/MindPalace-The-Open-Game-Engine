@@ -232,15 +232,19 @@ strip = false
     std::fs::write(root.join("core/src/lib.rs"), core_lib).map_err(io_error)?;
 
     let host_cargo = format!(
-        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{SCAFFOLD_RUST_VERSION}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n{child_runner}\n"
+        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{SCAFFOLD_RUST_VERSION}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n\n[target.'cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))'.dependencies]\n{child_runner}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 
     let host_main = format!(
-        "use {core_ident}::{ident};\n\n\
+        "#[cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))]\n\
+         use {core_ident}::{ident};\n\n\
+         #[cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))]\n\
          fn main() -> std::process::ExitCode {{\n\
          \x20   mp_runner::host::run::<{ident}>()\n\
-         }}\n"
+         }}\n\n\
+         #[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n\
+         fn main() {{}}\n"
     );
     std::fs::write(root.join("host/src/main.rs"), host_main).map_err(io_error)?;
 
@@ -272,7 +276,7 @@ fn crates_io_mode_emits_versioned_deps_and_msrv() {
     let root = std::env::temp_dir().join(format!("mp-crates-io-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     crate::project::scaffold(&root, "demo").unwrap();
-    write_rust_project_with_mode(&root, "demo", EngineDepMode::CratesIo("0.20.0")).unwrap();
+    write_rust_project_with_mode(&root, "demo", EngineDepMode::CratesIo("0.21.0")).unwrap();
     assert!(!root.join("rust-toolchain.toml").exists());
     for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
         let text = std::fs::read_to_string(root.join(rel)).unwrap();
@@ -281,8 +285,12 @@ fn crates_io_mode_emits_versioned_deps_and_msrv() {
         assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
     }
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    assert!(cargo.contains(r#"package = "mindpalace-runtime", version = "0.20.0""#));
-    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.20.0""#));
+    assert!(cargo.contains(r#"package = "mindpalace-runtime", version = "0.21.0""#));
+    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.21.0""#));
+    let host_cargo = std::fs::read_to_string(root.join("host/Cargo.toml")).unwrap();
+    assert!(host_cargo.contains(
+        r#"[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]"#
+    ));
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -76,12 +76,25 @@ impl UiTree {
 
     /// Set modal open.
     pub fn set_modal_open(&mut self, name: &str, open: bool) -> bool {
+        self.set_modal_open_with_exclusive(name, open, false)
+    }
+
+    /// Set modal open, optionally closing all other open modals when `exclusive` is `true`.
+    pub fn set_modal_open_with_exclusive(
+        &mut self,
+        name: &str,
+        open: bool,
+        exclusive: bool,
+    ) -> bool {
         let Some(widget) = self.widget_by_name(name) else {
             return false;
         };
+        let prev_top = self.widgets.modal();
         let was = self.widgets.modal_is_open(widget);
-        let ok = self.widgets.set_modal(widget, open);
-        if ok && was != self.widgets.modal_is_open(widget) {
+        let ok = self
+            .widgets
+            .set_modal_with_exclusive(widget, open, exclusive);
+        if ok && (was != self.widgets.modal_is_open(widget) || prev_top != self.widgets.modal()) {
             self.rebuild_hit();
         }
         ok
@@ -155,12 +168,13 @@ impl UiTree {
 
     /// Apply mutations.
     pub fn apply_mutations(&mut self, mutations: &UiMutations) -> usize {
-        self.apply_mutations_with(mutations, |_, _| {})
+        self.apply_mutations_with(mutations, false, |_, _| {})
     }
 
     pub(in crate::ui) fn apply_mutations_with<F: FnMut(&str, &str)>(
         &mut self,
         mutations: &UiMutations,
+        exclusive_modals: bool,
         mut on_miss: F,
     ) -> usize {
         let mut applied = 0;
@@ -173,7 +187,9 @@ impl UiTree {
                 UiValue::Toggle(on) => self.set_toggle(name, on),
                 UiValue::Slider(value) => self.set_slider(name, value),
                 UiValue::ScrollOffset(offset) => self.set_scroll_offset(name, offset),
-                UiValue::ModalOpen(open) => self.set_modal_open(name, open),
+                UiValue::ModalOpen(open) => {
+                    self.set_modal_open_with_exclusive(name, open, exclusive_modals)
+                }
                 UiValue::Visible(visible) => self.set_visible(name, visible),
                 UiValue::Disabled(disabled) => self.set_disabled(name, disabled),
                 UiValue::Color(rgba) => self.set_color(name, rgba),

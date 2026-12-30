@@ -17,10 +17,12 @@ struct SceneState {
     world: MpWorld,
     names: BTreeMap<StableId, Option<String>>,
     scene_owned: BTreeSet<StableId>,
+    custom_data: BTreeMap<StableId, mp_schema::CustomData>,
     camera: Camera2D,
     camera_rig: CameraRig,
     motion: Box<crate::motion_app::MotionState>,
     ui_badges: Vec<crate::ui::Badge>,
+    ui_widget_names: Vec<Option<String>>,
     fx: FxState,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
@@ -35,10 +37,12 @@ impl SceneState {
             world,
             names,
             scene_owned,
+            custom_data,
             camera,
             camera_rig,
             motion,
             ui_badges,
+            ui_widget_names,
             fx,
             atlases,
             fonts
@@ -51,10 +55,12 @@ impl SceneState {
             world: app.world,
             names: app.names,
             scene_owned: app.scene_owned,
+            custom_data: app.custom_data,
             camera: app.camera,
             camera_rig: app.camera_rig,
             motion: app.motion,
             ui_badges: app.ui_badges,
+            ui_widget_names: app.ui_widget_names,
             fx: app.fx,
             atlases: app.atlases,
             fonts: app.fonts,
@@ -267,8 +273,13 @@ impl GameApp {
         self.gestures.clear();
         self.strokes.clear();
         self.keyboard.clear();
+        self.gamepad.clear();
+        self.pointer_look.clear_scene_input();
+        self.pointer_ownership.release_all_pointers();
+        self.playtest_hint = crate::PlaytestHint::Playing;
         self.overlay.clear();
         self.ui_events.clear();
+        self.ui_events_unscaled_seen = 0;
         self.ui_mutations.clear();
         self.host_requests.back = false;
     }
@@ -300,8 +311,12 @@ fn idle_reset_cancels_orphan_but_fresh_midpoint_wins() {
     assert_eq!(app.take_transition_event(), TransitionEvent::None);
 
     app.on_key_down("Space");
+    app.on_mouse_delta(3.5, -2.0);
+    app.set_pointer_lock_requested(true);
     app.show_banner("ALERT", 5);
     app.clear_scene_input();
     assert!(!app.is_key_down("Space"));
+    assert_eq!(app.mouse_delta(), [0.0, 0.0]);
+    assert!(!app.pointer_lock_requested());
     assert_eq!(app.overlay_text(), None);
 }

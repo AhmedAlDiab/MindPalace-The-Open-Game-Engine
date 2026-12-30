@@ -22,6 +22,8 @@ fn burst() -> EmitterSpec {
         start_color: [1.0, 1.0, 1.0, 1.0],
         end_color: [1.0, 1.0, 1.0, 0.0],
         rate: 0.0,
+        uv_rect: None,
+        texture_slot: None,
     }
 }
 

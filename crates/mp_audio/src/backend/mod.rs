@@ -2,10 +2,13 @@
 
 #[cfg(target_os = "android")]
 mod android;
-#[cfg(not(any(
-    target_os = "android",
-    all(target_arch = "wasm32", target_os = "unknown")
-)))]
+#[cfg(all(
+    feature = "desktop-cpal",
+    not(any(
+        target_os = "android",
+        all(target_arch = "wasm32", target_os = "unknown")
+    ))
+))]
 mod cpal;
 #[cfg(any(target_os = "android", test))]
 mod negotiation;
@@ -13,19 +16,31 @@ mod negotiation;
 mod stop;
 
 use crate::AudioError;
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(any(
+    target_os = "android",
+    all(
+        feature = "desktop-cpal",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    )
+))]
 use crate::MixState;
 #[cfg(target_os = "android")]
 use android::AndroidStream;
-#[cfg(not(any(
-    target_os = "android",
-    all(target_arch = "wasm32", target_os = "unknown")
-)))]
+#[cfg(all(
+    feature = "desktop-cpal",
+    not(any(
+        target_os = "android",
+        all(target_arch = "wasm32", target_os = "unknown")
+    ))
+))]
 use cpal::CpalStream;
-#[cfg(not(any(
-    target_os = "android",
-    all(target_arch = "wasm32", target_os = "unknown")
-)))]
+#[cfg(all(
+    feature = "desktop-cpal",
+    not(any(
+        target_os = "android",
+        all(target_arch = "wasm32", target_os = "unknown")
+    ))
+))]
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -62,19 +77,25 @@ pub enum BackendKind {
 pub(crate) enum Backend {
     #[cfg(target_os = "android")]
     Android(AndroidStream),
-    #[cfg(not(any(
-        target_os = "android",
-        all(target_arch = "wasm32", target_os = "unknown")
-    )))]
+    #[cfg(all(
+        feature = "desktop-cpal",
+        not(any(
+            target_os = "android",
+            all(target_arch = "wasm32", target_os = "unknown")
+        ))
+    ))]
     Cpal(CpalStream),
     Null,
 }
 
 impl Backend {
-    #[cfg(not(any(
-        target_os = "android",
-        all(target_arch = "wasm32", target_os = "unknown")
-    )))]
+    #[cfg(all(
+        feature = "desktop-cpal",
+        not(any(
+            target_os = "android",
+            all(target_arch = "wasm32", target_os = "unknown")
+        ))
+    ))]
     pub(crate) fn open(
         state: MixState,
         flags: Arc<StreamFlags>,
@@ -95,10 +116,13 @@ impl Backend {
         match self {
             #[cfg(target_os = "android")]
             Self::Android(_) => BackendKind::AAudio,
-            #[cfg(not(any(
-                target_os = "android",
-                all(target_arch = "wasm32", target_os = "unknown")
-            )))]
+            #[cfg(all(
+                feature = "desktop-cpal",
+                not(any(
+                    target_os = "android",
+                    all(target_arch = "wasm32", target_os = "unknown")
+                ))
+            ))]
             Self::Cpal(_) => BackendKind::Cpal,
             Self::Null => BackendKind::Null,
         }
@@ -111,10 +135,13 @@ impl Backend {
         match self {
             #[cfg(target_os = "android")]
             Self::Android(stream) => (stream.sample_rate(), stream.latency_frames()),
-            #[cfg(not(any(
-                target_os = "android",
-                all(target_arch = "wasm32", target_os = "unknown")
-            )))]
+            #[cfg(all(
+                feature = "desktop-cpal",
+                not(any(
+                    target_os = "android",
+                    all(target_arch = "wasm32", target_os = "unknown")
+                ))
+            ))]
             Self::Cpal(_) => (0, 0),
             Self::Null => (0, 0),
         }
@@ -124,10 +151,13 @@ impl Backend {
         match self {
             #[cfg(target_os = "android")]
             Self::Android(stream) => stream.pause(),
-            #[cfg(not(any(
-                target_os = "android",
-                all(target_arch = "wasm32", target_os = "unknown")
-            )))]
+            #[cfg(all(
+                feature = "desktop-cpal",
+                not(any(
+                    target_os = "android",
+                    all(target_arch = "wasm32", target_os = "unknown")
+                ))
+            ))]
             Self::Cpal(stream) => stream.pause(),
             Self::Null => Ok(()),
         }
@@ -148,7 +178,10 @@ impl Backend {
     #[cfg(not(target_os = "android"))]
     pub(crate) fn resume(&mut self) -> Result<(), AudioError> {
         match self {
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+            #[cfg(all(
+                feature = "desktop-cpal",
+                not(all(target_arch = "wasm32", target_os = "unknown"))
+            ))]
             Self::Cpal(stream) => stream.resume(),
             Self::Null => Ok(()),
         }

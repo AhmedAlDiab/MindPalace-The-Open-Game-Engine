@@ -10,16 +10,24 @@ pub(crate) struct ProjectPlan {
     pub(crate) root: PathBuf,
     pub(crate) package: String,
     pub(crate) out_name: String,
+    pub(crate) manifest_path: PathBuf,
     pub(crate) scene: String,
     pub(crate) scripting: bool,
     pub(crate) assets: Vec<String>,
+    pub(crate) asset_sizes: Vec<(String, u64)>,
+    pub(crate) excluded_assets: usize,
     pub(crate) asset_bytes: u64,
     pub(crate) storage_bytes: u64,
     pub(crate) manifest: mp_web::BundleManifest,
     pub(crate) required_bindgen: String,
+    pub(crate) has_web_profile: bool,
+    pub(crate) compress_assets: bool,
 }
 
-pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
+pub(crate) fn preflight(
+    path: &Path,
+    requested_package: Option<&str>,
+) -> Result<ProjectPlan, Failure> {
     let (root, manifest) = crate::manifest::Manifest::find(path)
         .map_err(|error| Failure::new(ErrorClass::Project, error.message))?;
     for (name, enabled) in [
@@ -53,72 +61,20 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
         super::fs_walk::scan_scripts(&root)?;
     }
 
-    let cargo_path = root.join("Cargo.toml");
-    if !cargo_path.is_file() {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            format!("{} is required for web builds", cargo_path.display()),
-        ));
-    }
-    let cargo = crate::cargo_manifest::CargoManifest::read(&cargo_path)
-        .map_err(|error| Failure::new(ErrorClass::Project, error.message))?;
-    if !cargo.is_cdylib() {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            format!(
-                "{} must build a cdylib `[lib] crate-type = [\"cdylib\"]`",
-                cargo_path.display()
-            ),
-        ));
-    }
-    let package = cargo
-        .package
-        .as_ref()
-        .map(|package| package.name.clone())
-        .ok_or_else(|| {
-            Failure::new(
-                ErrorClass::Project,
-                format!("{} must declare [package] name", cargo_path.display()),
-            )
-        })?;
-    if package.is_empty()
-        || !package
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-    {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            format!(
-                "Cargo package name `{package}` must contain only ASCII letters, digits, '-' or '_'"
-            ),
-        ));
-    }
-    let out_name = package.replace('-', "_");
-    let Some(first) = out_name.chars().next() else {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            "Cargo package name is empty",
-        ));
-    };
-    if !(first.is_ascii_alphabetic() || first == '_')
-        || !out_name
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-    {
-        return Err(Failure::new(
-            ErrorClass::Project,
-            format!("Cargo package name `{package}` cannot form a safe wasm output name"),
-        ));
-    }
-    if crate::rust_tools::owning_lockfile(&root).is_none() {
-        return Err(Failure::new(
+    let lockfile = crate::rust_tools::owning_lockfile(&root).ok_or_else(|| {
+        Failure::new(
             ErrorClass::Project,
             format!(
                 "Cargo.lock is required for web builds under {}; run `cargo generate-lockfile`",
                 root.display()
             ),
-        ));
-    }
+        )
+    })?;
+    let resolved_pkg = super::package::resolve_package(&root, requested_package, &lockfile)?;
+    let package = resolved_pkg.package;
+    let out_name = resolved_pkg.out_name;
+    let manifest_path = resolved_pkg.manifest_path;
+    let has_web_profile = resolved_pkg.has_web_profile;
 
     let project_id = manifest.game.id.clone().ok_or_else(|| {
         Failure::new(
@@ -209,13 +165,12 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
                 "mindpalace.toml enables features.scripting without [scripting].entry",
             )
         })?;
-        let rel =
-            mp_platform::assets::resolve_within(&root, &root, raw_entry).map_err(|error| {
-                Failure::new(
-                    ErrorClass::Project,
-                    format!("scripting.entry `{raw_entry}`: {error}"),
-                )
-            })?;
+        let rel = mp_platform::assets::resolve_within(&root, &root, raw_entry).map_err(|e| {
+            Failure::new(
+                ErrorClass::Project,
+                format!("scripting.entry `{raw_entry}`: {e}"),
+            )
+        })?;
         let entry = rel
             .to_str()
             .ok_or_else(|| Failure::new(ErrorClass::Project, "scripting.entry is not valid UTF-8"))?
@@ -238,13 +193,13 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
         }
         for (rel, _) in &scripts {
             let full = super::fs_walk::join_segments(&root, rel);
-            let source = fs::read_to_string(&full).map_err(|error| {
+            let source = fs::read_to_string(&full).map_err(|e| {
                 Failure::new(
                     ErrorClass::Project,
-                    format!("could not read script `{rel}`: {error}"),
+                    format!("could not read script `{rel}`: {e}"),
                 )
             })?;
-            if let Some(diag) = mp_script::check_script_source(rel, &source)
+            if let Some(d) = mp_script::check_script_source(rel, &source)
                 .into_iter()
                 .next()
             {
@@ -252,7 +207,7 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
                     ErrorClass::Project,
                     format!(
                         "script check failed at {}:{}: {}: {}",
-                        diag.file, diag.line, diag.code, diag.message
+                        d.file, d.line, d.code, d.message
                     ),
                 ));
             }
@@ -261,94 +216,35 @@ pub(crate) fn preflight(path: &Path) -> Result<ProjectPlan, Failure> {
     } else {
         (None, Vec::new())
     };
-    let mut inventory = assets::inventory(&root, &out_name, &scene, scene_len)?;
-    if !extra_scripts.is_empty() {
-        let mut combined = std::collections::BTreeSet::new();
-        for asset in inventory.assets {
-            combined.insert(asset);
-        }
-        for (script, bytes) in extra_scripts {
-            if combined.insert(script.clone()) {
-                inventory.asset_bytes =
-                    inventory.asset_bytes.checked_add(bytes).ok_or_else(|| {
-                        Failure::new(ErrorClass::Assets, "asset payload byte count overflowed")
-                    })?;
-                let path_bytes = u64::try_from(script.len()).map_err(|_| {
-                    Failure::new(ErrorClass::Assets, "script path byte length overflowed")
-                })?;
-                let entry_bytes = path_bytes.checked_add(bytes).ok_or_else(|| {
-                    Failure::new(ErrorClass::Assets, "script storage byte count overflowed")
-                })?;
-                inventory.storage_bytes = inventory
-                    .storage_bytes
-                    .checked_add(entry_bytes)
-                    .ok_or_else(|| {
-                        Failure::new(ErrorClass::Assets, "asset storage byte count overflowed")
-                    })?;
-            }
-        }
-        let options = mp_web::WebOptions::default();
-        if combined.len() > options.max_assets {
-            return Err(Failure::new(
-                ErrorClass::Assets,
-                format!(
-                    "web bundle lists {} assets (including scripts), above the limit of {}",
-                    combined.len(),
-                    options.max_assets
-                ),
-            ));
-        }
-        let max_bytes = u64::try_from(options.max_total_asset_bytes).unwrap_or(u64::MAX);
-        if inventory.storage_bytes > max_bytes {
-            return Err(Failure::new(
-                ErrorClass::Assets,
-                format!(
-                    "web bundle assets (including scripts) need {} bytes, above the limit of {} bytes",
-                    inventory.storage_bytes, options.max_total_asset_bytes
-                ),
-            ));
-        }
-        inventory.assets = combined.into_iter().collect();
-    }
-    let bundle_manifest = mp_web::BundleManifest {
-        format: mp_web::MANIFEST_FORMAT,
+    let seed = manifest.sim.as_ref().map_or(42, |sim| sim.default_seed);
+    let resolved = super::manifest_gen::resolve_or_generate(
+        &root,
+        &out_name,
         project_id,
-        scene: scene.clone(),
-        seed: manifest
-            .sim
-            .as_ref()
-            .map(|sim| sim.default_seed)
-            .unwrap_or(42),
+        &scene,
+        scene_len,
+        seed,
         scripting,
         script_entry,
-        ads: false,
-        billing: false,
-        play_games: false,
-        backend: mp_web::WebBackend::Auto,
-        assets: inventory.assets.clone(),
-    };
-    if let Err(error) = bundle_manifest.validate(&mp_web::WebOptions::default()) {
-        let class = if error.contains("project_id") || error.contains("scene") {
-            ErrorClass::Project
-        } else {
-            ErrorClass::Assets
-        };
-        return Err(Failure::new(
-            class,
-            format!("generated web manifest is invalid: {error}"),
-        ));
-    }
-    let required_bindgen = super::bindgen_resolve::resolve_required_version(&root)?;
+        extra_scripts,
+        &manifest.web,
+    )?;
+    let required_bindgen = super::bindgen_resolve::resolve_required_version(&root, &manifest_path)?;
     Ok(ProjectPlan {
         root,
         package,
         out_name,
+        manifest_path,
         scene,
         scripting,
-        assets: inventory.assets,
-        asset_bytes: inventory.asset_bytes,
-        storage_bytes: inventory.storage_bytes,
-        manifest: bundle_manifest,
+        assets: resolved.assets,
+        asset_sizes: resolved.asset_sizes,
+        excluded_assets: resolved.excluded_assets,
+        asset_bytes: resolved.asset_bytes,
+        storage_bytes: resolved.storage_bytes,
+        manifest: resolved.manifest,
         required_bindgen,
+        has_web_profile,
+        compress_assets: manifest.web.compress_assets,
     })
 }

@@ -60,6 +60,7 @@ pub const ERROR_CODES: &[&str] = &[
     "MISSING_ATLAS_FRAME",
     "MISSING_ENTITY",
     "MISSING_FIELD",
+    "MISSING_REQUIRED_ENTITY",
     "MISSING_TILEMAP_ATLAS",
     "NON_FINITE",
     "NO_UNDO_SNAPSHOT",
@@ -96,6 +97,53 @@ pub fn enrich(report: &mut ValidationReport) {
             error.hint = hint_for(&error.path, &error.code, &error.message);
         }
     }
+}
+
+/// Suggest scene-relative `../assets/<suffix>` when a `MISSING_ASSET` under
+/// `scenes/` actually exists beneath `<project>/assets/`.
+pub fn enrich_missing_assets(report: &mut ValidationReport, scene_path: &std::path::Path) {
+    let project_root = mp_platform::assets::project_root(scene_path);
+    let Some(scene_dir) = scene_path.parent() else {
+        return;
+    };
+    let assets_dir = project_root.join("assets");
+    for error in &mut report.errors {
+        if error.code != "MISSING_ASSET" || !error.hint.is_empty() {
+            continue;
+        }
+        let Some(rel_suffix) = extract_scene_relative_suffix(&error.message, scene_dir) else {
+            continue;
+        };
+        if assets_dir.join(&rel_suffix).is_file() {
+            error.hint =
+                format!("found at assets/{rel_suffix}; use scene-relative ../assets/{rel_suffix}");
+        }
+    }
+}
+
+fn extract_scene_relative_suffix(message: &str, scene_dir: &std::path::Path) -> Option<String> {
+    let norm_scene_dir = scene_dir.to_string_lossy().replace('\\', "/");
+    let prefix = format!("{}/", norm_scene_dir.trim_end_matches('/'));
+    let norm_msg = message.replace('\\', "/");
+    if let Some((_, after)) = norm_msg.split_once(&prefix) {
+        let candidate = after.split(':').next()?.trim();
+        if !candidate.is_empty()
+            && !candidate.starts_with("assets/")
+            && !candidate.starts_with("../")
+        {
+            return Some(candidate.to_owned());
+        }
+    }
+    if let Some((_, after)) = norm_msg.split_once("referenced 3D asset not found:") {
+        let candidate = after.trim();
+        if !candidate.is_empty()
+            && !candidate.starts_with("assets/")
+            && !candidate.starts_with("../")
+        {
+            return Some(candidate.to_owned());
+        }
+    }
+    None
 }
 
 /// Cap both diagnostic lists and report whether either lost entries.
@@ -285,6 +333,14 @@ fn enum_hint(path: &str, message: &str) -> String {
             .unwrap_or("");
         let suggestion = if bad.is_empty() {
             String::new()
+        } else if (path.contains("WidgetDef") || path.contains(".ui.") || path.contains(".type"))
+            && let Some(alias) = match bad {
+                "grid" => Some("grid_layout"),
+                "label" => Some("text"),
+                _ => None,
+            }
+        {
+            format!("did you mean `{alias}`? ")
         } else {
             crate::suggest::format_suggestion_prefix(bad, &variants)
         };
@@ -296,7 +352,19 @@ fn enum_hint(path: &str, message: &str) -> String {
         &["left", "center", "right"]
     } else if path.contains("WidgetDef") || path.contains(".type") {
         &[
-            "stack", "text", "button", "toggle", "slider", "scroll", "image", "modal",
+            "stack",
+            "text",
+            "button",
+            "toggle",
+            "slider",
+            "scroll",
+            "image",
+            "modal",
+            "progress_bar",
+            "gauge",
+            "badge",
+            "grid_layout",
+            "radial_dial",
         ]
     } else {
         &[]
@@ -436,6 +504,79 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
     }
 }
 
+/// Append a `NO_UI_FONT` warning when a scene uses UI text/button labels or
+/// `TextMsdf` entities but no `.msdf.json` font resolves anywhere in the scene
+/// or project `assets/fonts/` directory.
+pub(crate) fn append_ui_font_warning(
+    file: &str,
+    scene: &mp_schema::Scene,
+    scene_path: &std::path::Path,
+    report: &mut ValidationReport,
+) {
+    let has_text_msdf = scene
+        .root_entities
+        .iter()
+        .any(|e| e.components.text_msdf.is_some());
+    let has_ui_text = scene
+        .ui
+        .as_ref()
+        .is_some_and(|ui| widget_has_text(&ui.root));
+    if !has_text_msdf && !has_ui_text {
+        return;
+    }
+    let root = mp_platform::assets::project_root(scene_path);
+    let scene_dir = scene_path.parent().unwrap_or(&root);
+    let font_exists = |reference: &str| {
+        mp_platform::assets::resolve_within(&root, scene_dir, reference)
+            .map(|rel| root.join(rel).is_file())
+            .unwrap_or(false)
+    };
+    let explicit_font_ok = scene
+        .root_entities
+        .iter()
+        .filter_map(|e| e.components.text_msdf.as_ref())
+        .any(|t| font_exists(&t.font));
+    let dir_has_msdf = [root.join("assets/fonts"), scene_dir.join("fonts")]
+        .into_iter()
+        .any(|dir| {
+            std::fs::read_dir(dir).is_ok_and(|entries| {
+                entries.flatten().any(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with(".msdf.json")
+                })
+            })
+        });
+    if !explicit_font_ok && !dir_has_msdf {
+        report.warnings.push(mp_schema::ValidationError {
+            code: "NO_UI_FONT".to_owned(),
+            file: file.to_owned(),
+            path: "$.ui".to_owned(),
+            message: "no MSDF font resolved for UI/TextMsdf; text will render blank — add assets/fonts/*.msdf.json or run mp bake font".to_owned(),
+            hint: "add assets/fonts/*.msdf.json or run `mp bake font`".to_owned(),
+        });
+    }
+}
+
+fn widget_has_text(widget: &mp_schema::WidgetDef) -> bool {
+    match widget {
+        mp_schema::WidgetDef::Text(t) => !t.text.trim().is_empty(),
+        mp_schema::WidgetDef::Button(b) => !b.label.trim().is_empty(),
+        mp_schema::WidgetDef::Toggle(t) => !t.label.trim().is_empty(),
+        mp_schema::WidgetDef::Stack(s) => s.children.iter().any(widget_has_text),
+        mp_schema::WidgetDef::Scroll(s) => s.children.iter().any(widget_has_text),
+        mp_schema::WidgetDef::Modal(m) => m.children.iter().any(widget_has_text),
+        mp_schema::WidgetDef::GridLayout(g) => g.children.iter().any(widget_has_text),
+        mp_schema::WidgetDef::Badge(b) => !b.label.trim().is_empty(),
+        mp_schema::WidgetDef::Image(_)
+        | mp_schema::WidgetDef::Slider(_)
+        | mp_schema::WidgetDef::ProgressBar(_)
+        | mp_schema::WidgetDef::Gauge(_)
+        | mp_schema::WidgetDef::RadialDial(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,5 +702,76 @@ mod tests {
             assert_eq!(report.warnings[0].message, "0");
             assert!(!cap_for_json(&mut report));
         }
+    }
+
+    #[test]
+    fn widget_type_alias_hints_suggest_grid_layout_and_text() {
+        let mut report = ValidationReport::default();
+        report.errors.push(err(
+            "$.ui.root.type",
+            "INVALID_VALUE",
+            "unknown variant `grid`, expected one of `stack`, `text`, `grid_layout`",
+        ));
+        report.errors.push(err(
+            "$.ui.root.children[0].type",
+            "INVALID_VALUE",
+            "unknown variant `label`, expected one of `stack`, `text`, `button`",
+        ));
+        enrich(&mut report);
+        assert!(
+            report.errors[0]
+                .hint
+                .contains("did you mean `grid_layout`?")
+        );
+        assert!(report.errors[1].hint.contains("did you mean `text`?"));
+    }
+
+    #[test]
+    fn missing_asset_hint_suggests_scene_relative_assets_prefix() {
+        let dir = std::env::temp_dir().join(format!("mp-missing-hint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
+        std::fs::write(dir.join("mindpalace.toml"), "[project]\nname=\"h\"\n").unwrap();
+        std::fs::write(dir.join("assets/fonts/circuit.msdf.json"), "{}").unwrap();
+        let scene_path = dir.join("scenes/main.scene.json");
+        std::fs::write(&scene_path, "{}").unwrap();
+        let wrong = dir.join("scenes/fonts/circuit.msdf.json");
+        let mut report = ValidationReport::default();
+        report.errors.push(err(
+            "$.root_entities[0].components.TextMsdf.font",
+            "MISSING_ASSET",
+            &format!("could not read {}: No such file", wrong.display()),
+        ));
+        enrich_missing_assets(&mut report, &scene_path);
+        assert_eq!(
+            report.errors[0].hint,
+            "found at assets/fonts/circuit.msdf.json; use scene-relative ../assets/fonts/circuit.msdf.json"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_ui_font_warning_fires_when_missing_and_clears_when_font_present() {
+        let dir = std::env::temp_dir().join(format!("mp-no-ui-font-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::write(dir.join("mindpalace.toml"), "[project]\nname=\"h\"\n").unwrap();
+        let scene_path = dir.join("scenes/main.scene.json");
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{"version":1,"name":"ui","canvas":{"width":320,"height":240},"root_entities":[],"ui":{"root":{"type":"stack","children":[{"type":"text","text":"Hello"}]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(&scene_path, "{}").unwrap();
+        let mut report = ValidationReport::default();
+        append_ui_font_warning("main.scene.json", &scene, &scene_path, &mut report);
+        assert!(report.warnings.iter().any(|w| w.code == "NO_UI_FONT"));
+
+        std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
+        std::fs::write(dir.join("assets/fonts/ui.msdf.json"), "{}").unwrap();
+        let mut report2 = ValidationReport::default();
+        append_ui_font_warning("main.scene.json", &scene, &scene_path, &mut report2);
+        assert!(report2.warnings.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

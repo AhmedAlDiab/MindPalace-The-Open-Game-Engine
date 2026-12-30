@@ -4,7 +4,8 @@ mod support;
 
 use mp_audio::{
     AudioBus, AudioCommand, COMMAND_CAPACITY, ClipBank, ComboLadderConfig, ComboPitchLadder,
-    DEFAULT_SAMPLE_RATE, MixState, SynthNote, Waveform,
+    DEFAULT_SAMPLE_RATE, MixState, SpatialAudioConfig, SynthNote, Waveform, compute_spatial_2d,
+    compute_spatial_3d,
 };
 use rtrb::RingBuffer;
 use std::sync::Arc;
@@ -40,7 +41,16 @@ fn one_hundred_callbacks_do_not_allocate() {
     ALLOCATIONS.with(|_| {});
     let before = ALLOCATIONS.get();
 
+    let spatial_cfg = SpatialAudioConfig::default();
     for callback in 0..100 {
+        let _ = compute_spatial_2d([0.0, 0.0], [callback as f32 * 0.1, 1.0], 1.0, &spatial_cfg);
+        let _ = compute_spatial_3d(
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [callback as f32 * 0.1, 0.0, 2.0],
+            1.0,
+            &spatial_cfg,
+        );
         if let Some(note) = ladder.trigger_note(
             callback as f64 * 0.05,
             state.mixer().active_voices(),

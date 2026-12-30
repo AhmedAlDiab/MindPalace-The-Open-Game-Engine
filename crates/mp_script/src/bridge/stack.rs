@@ -30,6 +30,8 @@ enum Op {
     Slider,
     Disabled,
     Color,
+    KeyDown,
+    KeyJustPressed,
 }
 
 impl Op {
@@ -53,6 +55,8 @@ impl Op {
             Self::Slider => "ui_slider",
             Self::Disabled => "ui_disabled",
             Self::Color => "ui_color",
+            Self::KeyDown => "key_down",
+            Self::KeyJustPressed => "key_just_pressed",
         }
     }
 }
@@ -159,7 +163,14 @@ impl Stack {
                 || exact_id(self.number(1)?),
                 |app, handle| app.ui_remove(handle.0),
             ),
-            Op::Text => scoped(strings, |app, (name, text)| app.ui_set_label(name, text)),
+            Op::Text => scoped(strings, |app, (name, text)| {
+                if text.len() > mp_schema::MAX_UI_LABEL_BYTES {
+                    crate::bridge::warn_truncation_if_active(
+                        b"warn: mp.ui_text truncated label (>96 bytes)",
+                    );
+                }
+                app.ui_set_label(name, text)
+            }),
             Op::Visible => scoped(flag, |app, (name, visible)| {
                 app.ui_set_visible(name, visible)
             }),
@@ -196,6 +207,14 @@ impl Stack {
                     }
                     app.ui_set_color(name, rgba)
                 },
+            ),
+            Op::KeyDown => scoped(
+                || (self.arity() == 1).then(|| self.string(1)).flatten(),
+                |app, code| app.is_key_down(code),
+            ),
+            Op::KeyJustPressed => scoped(
+                || (self.arity() == 1).then(|| self.string(1)).flatten(),
+                |app, code| app.is_key_just_pressed(code),
             ),
         }?;
         Ok(Reply::Bool(changed))
@@ -352,7 +371,72 @@ pub(crate) fn bind_hud(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     bind!(lua, mp, "ui_slider", Slider);
     bind!(lua, mp, "ui_disabled", Disabled);
     bind!(lua, mp, "ui_color", Color);
+    bind!(lua, mp, "key_down", KeyDown);
+    bind!(lua, mp, "key_just_pressed", KeyJustPressed);
+    let scratch = lua.create_table_with_capacity(mp_runtime::keyboard::MAX_KEYS, 0)?;
+    // SAFETY: exec_raw protects closure creation; the scratch table becomes
+    // a private upvalue so steady-state calls allocate zero Rust heap bytes.
+    let keys_fn: mlua::Function = unsafe {
+        lua.exec_raw(scratch, |state| {
+            ffi::lua_pushcclosurek(state, keys_pressed, c"keys_pressed".as_ptr(), 1, None);
+        })?
+    };
+    mp.set("keys_pressed", keys_fn)?;
     Ok(())
+}
+
+unsafe extern "C-unwind" fn keys_pressed(state: *mut ffi::lua_State) -> c_int {
+    let mut bufs = [[0u8; mp_runtime::keyboard::MAX_KEY_LEN]; mp_runtime::keyboard::MAX_KEYS];
+    let mut lens = [0usize; mp_runtime::keyboard::MAX_KEYS];
+    let mut count = 0usize;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let stack = Stack(state);
+        scoped(
+            || (stack.arity() == 0).then_some(()),
+            |app, ()| {
+                for code in app.keys_pressed() {
+                    if count >= mp_runtime::keyboard::MAX_KEYS {
+                        break;
+                    }
+                    let n = code.len().min(mp_runtime::keyboard::MAX_KEY_LEN);
+                    bufs[count][..n].copy_from_slice(&code.as_bytes()[..n]);
+                    lens[count] = n;
+                    count += 1;
+                }
+            },
+        )
+    }))
+    .map_err(|_| c"bridge host panic".to_owned())
+    .and_then(|res| res.map_err(|err| super::stack_err::format_error("keys_pressed", &err)));
+    match result {
+        Ok(()) => {
+            // SAFETY: no host borrow remains live; upvalue 1 is our private
+            // pre-sized scratch table. Clear trailing slots and fill 1..=count.
+            unsafe {
+                ffi::lua_pushvalue(state, ffi::lua_upvalueindex(1));
+                let prev = ffi::lua_objlen(state, -1) as usize;
+                for i in 0..count {
+                    let bytes = &bufs[i][..lens[i]];
+                    ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
+                    ffi::lua_rawseti(state, -2, (i + 1) as ffi::lua_Integer);
+                }
+                for i in count..prev {
+                    ffi::lua_pushnil(state);
+                    ffi::lua_rawseti(state, -2, (i + 1) as ffi::lua_Integer);
+                }
+            }
+            1
+        }
+        Err(error) => {
+            let bytes = error.as_bytes();
+            // SAFETY: copy message and drop `error` before calling `lua_error`.
+            unsafe {
+                ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
+            }
+            drop(error);
+            unsafe { ffi::lua_error(state) }
+        }
+    }
 }
 
 fn widget_has_named_image(widget: &mp_schema::WidgetDef, name: &str) -> bool {

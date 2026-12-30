@@ -68,6 +68,7 @@ fn one_to_one_sprites_16px_and_8px_sample_exact_texels_without_crop() {
         width: atlas_w,
         height: atlas_h,
         frames,
+        filter: Default::default(),
     };
 
     let mut headless = HeadlessRenderer::new(32, 32).unwrap();
@@ -157,6 +158,7 @@ fn one_by_one_frame_uv_is_non_degenerate_and_renders() {
         width: 4,
         height: 4,
         frames,
+        filter: Default::default(),
     };
     let uv = frame_uv(&meta, "dot").unwrap();
     assert!(uv[2] > uv[0] && uv[3] > uv[1]);
@@ -232,6 +234,7 @@ fn nine_slice_with_extruded_gutter_has_no_edge_seam() {
         width: atlas_w,
         height: atlas_h,
         frames,
+        filter: Default::default(),
     };
 
     let mut headless = HeadlessRenderer::new(20, 20).unwrap();

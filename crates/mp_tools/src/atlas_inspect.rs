@@ -170,6 +170,7 @@ mod tests {
             width: 8,
             height: 8,
             frames,
+            filter: Default::default(),
         };
         let img = vec![0u8; 8 * 8 * 4];
         let report = inspect_atlas_parts(&meta, b"{}", &img, true).unwrap();
@@ -190,6 +191,7 @@ mod tests {
             width: 8,
             height: 8,
             frames,
+            filter: Default::default(),
         };
         let img = vec![0u8; 8 * 8 * 4];
         assert!(inspect_atlas_parts(&meta, b"{}", &img, true).is_err());

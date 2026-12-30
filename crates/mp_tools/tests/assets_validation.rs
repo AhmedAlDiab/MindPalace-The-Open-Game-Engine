@@ -46,6 +46,7 @@ fn write_atlas(dir: &Path, frame: &str) {
         image: "ui.rgba".to_owned(),
         width: 2,
         height: 2,
+        filter: Default::default(),
         frames,
     };
     std::fs::write(
@@ -113,6 +114,7 @@ fn missing_glyph_is_reported() {
             z_layer: 0.0,
             max_width: None,
             align: mp_schema::TextAlign::Left,
+            dynamic: false,
         }),
         ..Components::default()
     });
@@ -234,6 +236,7 @@ fn an_atlas_image_that_escapes_is_reported() {
         image: "../../secret.rgba".to_owned(),
         width: 2,
         height: 2,
+        filter: Default::default(),
         frames,
     };
     std::fs::write(
@@ -327,6 +330,7 @@ fn out_of_bounds_atlas_frame_and_invalid_font_line_height_are_rejected() {
             z_layer: 0.0,
             max_width: None,
             align: mp_schema::TextAlign::Left,
+            dynamic: false,
         }),
         ..Components::default()
     });

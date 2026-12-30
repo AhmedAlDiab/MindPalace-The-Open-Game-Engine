@@ -795,7 +795,7 @@ fn mcp_tools_schema_stays_within_context_budget() {
         "mp mcp --tools schema is {bytes} B > 8,192 B ceiling"
     );
     let parsed: serde_json::Value = serde_json::from_str(&normalized).expect("valid JSON");
-    assert_eq!(parsed.as_array().expect("tools array").len(), 12);
+    assert_eq!(parsed.as_array().expect("tools array").len(), 13);
 }
 
 #[test]
@@ -886,10 +886,14 @@ fn publish_metadata_docs_rs_and_topological_order_stay_valid() {
             manifest.contains("categories.workspace = true") || manifest.contains("categories = ["),
             "{dir_name}/Cargo.toml missing categories"
         );
-        assert!(
-            !manifest.contains("path = \"../mp_"),
-            "{dir_name}/Cargo.toml must use workspace version+path pins, not bare path deps"
-        );
+        for line in manifest.lines() {
+            if line.contains("path = \"../mp_") {
+                assert!(
+                    line.contains("version = \""),
+                    "{dir_name}/Cargo.toml must use workspace or version+path pins, not bare path deps: {line}"
+                );
+            }
+        }
 
         let readme = read(&root.join("crates").join(dir_name).join("README.md"));
         assert!(

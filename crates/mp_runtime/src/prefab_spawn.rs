@@ -30,13 +30,14 @@ impl GameApp {
         let (id, entity) = self.world.try_spawn_bounded(Self::MAX_EXACT_SCRIPT_ID)?;
         self.names.insert(id, None);
         // Like GameApp::spawn, leave this ID out of scene_owned across reloads.
-        self.sync_scene_components(entity, &def);
+        self.sync_scene_components(id, entity, &def);
         Some(id)
     }
 
     fn validated_prefab(&self, name: &str) -> Option<EntityDef> {
         let components = &self.scene.prefabs.get(name)?.components;
         if components.camera_2d.is_some()
+            || components.camera_3d.is_some()
             || components.parent.is_some()
             || components.tilemap.is_some()
             || components.material_2d.is_some()

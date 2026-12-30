@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-render = "0.20.0"
+mindpalace-render = "0.21.0"
 ```
 
 Rust crate import: `use mp_render::*;`

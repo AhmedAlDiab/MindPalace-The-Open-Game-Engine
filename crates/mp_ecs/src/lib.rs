@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use mp_core::StableId;
+pub use mp_core::StableId;
 
 pub use hecs::{Component, Entity, NoSuchEntity, Ref, RefMut, World};
 

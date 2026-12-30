@@ -19,7 +19,8 @@ mod raw;
 use crate::error::WebError;
 use crate::input_core::{CanvasMapping as CoreMapping, PointerQueue, RawPointer, ViewportBox};
 use crate::keyboard_core::{KeyAction, KeyQueue};
-use raw::{from_core_phase, raw_event};
+use crate::pointer_lock_core::PointerLookInput;
+use raw::{blur_listener, from_core_phase, key_listener, leave_listener, listener, wheel_listener};
 
 /// Layout state used to convert canvas physical pixels into logical touches.
 #[derive(Clone, Copy, Debug)]
@@ -45,11 +46,13 @@ impl CanvasMapping {
     }
 }
 
-/// Bounded pending touch queue and keyboard/blur queue.
+/// Bounded pending touch queue, keyboard/blur queue, and relative mouse-look state.
 #[derive(Default)]
 pub(crate) struct InputState {
     pointers: PointerQueue,
     keys: KeyQueue,
+    wheel: [f32; 2],
+    pub(crate) look: PointerLookInput,
 }
 
 impl InputState {
@@ -57,6 +60,8 @@ impl InputState {
         Self {
             pointers: PointerQueue::new(),
             keys: KeyQueue::new(),
+            wheel: [0.0, 0.0],
+            look: PointerLookInput::new(),
         }
     }
 
@@ -75,9 +80,35 @@ impl InputState {
             .collect()
     }
 
+    /// Drain pending hover cursor update (`Some(Some([x, y]))` or `Some(None)` on leave/blur).
+    pub(crate) fn take_cursor(&mut self, mapping: &CanvasMapping) -> Option<Option<[f32; 2]>> {
+        self.pointers.take_cursor(&mapping.0)
+    }
+
     /// Drain pending keyboard and blur actions in FIFO order.
     pub(crate) fn take_key_actions(&mut self) -> Vec<KeyAction> {
         self.keys.drain()
+    }
+
+    /// Accumulate a normalized browser wheel delta (`[dx, dy]` in logical pixels).
+    pub(crate) fn push_wheel(&mut self, dx: f32, dy: f32) {
+        if !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        let next_x = self.wheel[0] + dx;
+        let next_y = self.wheel[1] + dy;
+        if next_x.is_finite() && next_y.is_finite() {
+            self.wheel = [next_x, next_y];
+        }
+    }
+
+    /// Drain accumulated wheel delta since the previous frame.
+    pub(crate) fn take_wheel(&mut self) -> [f32; 2] {
+        std::mem::replace(&mut self.wheel, [0.0, 0.0])
+    }
+
+    fn pointer_leave(&mut self) {
+        self.pointers.cursor_leave();
     }
 
     fn pointer_down(&mut self, raw: RawPointer) {
@@ -107,6 +138,8 @@ impl InputState {
     fn blur(&mut self) {
         self.pointers.cancel_all();
         self.keys.push_blur();
+        self.wheel = [0.0, 0.0];
+        self.look.on_blur_or_hidden();
     }
 }
 
@@ -186,7 +219,57 @@ impl InputBindings {
         bindings.listen(ListenerTarget::Window, "keyup", AnyClosure::Key(key_up))?;
         let blur = blur_listener(&state);
         bindings.listen(ListenerTarget::Window, "blur", AnyClosure::Event(blur))?;
+        let leave = leave_listener(&state);
+        bindings.listen(
+            ListenerTarget::Canvas,
+            "pointerleave",
+            AnyClosure::Event(leave),
+        )?;
+        let wheel = wheel_listener(&state);
+        bindings.listen_passive(ListenerTarget::Canvas, "wheel", AnyClosure::Event(wheel))?;
         Ok(bindings)
+    }
+
+    fn listen_passive(
+        &mut self,
+        target: ListenerTarget,
+        name: &'static str,
+        closure: AnyClosure,
+    ) -> Result<(), WebError> {
+        let callback = closure.as_function();
+        let options = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(
+            &options,
+            &wasm_bindgen::JsValue::from_str("passive"),
+            &wasm_bindgen::JsValue::TRUE,
+        );
+        let event_target: &wasm_bindgen::JsValue = match target {
+            ListenerTarget::Window => self.window.as_ref(),
+            ListenerTarget::Canvas => self.canvas.as_ref(),
+        };
+        let add = js_sys::Reflect::get(
+            event_target,
+            &wasm_bindgen::JsValue::from_str("addEventListener"),
+        )
+        .ok()
+        .and_then(|v| v.dyn_into::<js_sys::Function>().ok());
+        let result = match add {
+            Some(func) => func.call3(
+                event_target,
+                &wasm_bindgen::JsValue::from_str(name),
+                callback,
+                options.as_ref(),
+            ),
+            None => return self.listen(target, name, closure),
+        };
+        result.map_err(|error| {
+            WebError::new(format!(
+                "could not listen for {name}: {}",
+                crate::dom::js_error(&error)
+            ))
+        })?;
+        self.listeners.push((name, target, closure));
+        Ok(())
     }
 
     fn listen(
@@ -229,55 +312,4 @@ impl Drop for InputBindings {
             }
         }
     }
-}
-
-fn key_listener(
-    state: &Rc<RefCell<InputState>>,
-    down: bool,
-    before: Option<Rc<dyn Fn()>>,
-) -> KeyClosure {
-    let state = Rc::clone(state);
-    Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
-        if let Some(before) = before.as_ref() {
-            before();
-        }
-        let code = event.code();
-        let mut state = state.borrow_mut();
-        if down {
-            state.key_down(&code);
-        } else {
-            state.key_up(&code);
-        }
-    })
-}
-
-fn blur_listener(state: &Rc<RefCell<InputState>>) -> EventClosure {
-    let state = Rc::clone(state);
-    Closure::<dyn FnMut(Event)>::new(move |_event: Event| {
-        state.borrow_mut().blur();
-    })
-}
-
-fn listener(
-    canvas: &HtmlCanvasElement,
-    state: &Rc<RefCell<InputState>>,
-    phase: TouchPhase,
-    before: Option<Rc<dyn Fn()>>,
-) -> PointerClosure {
-    let canvas = canvas.clone();
-    let state = Rc::clone(state);
-    Closure::<dyn FnMut(PointerEvent)>::new(move |event: PointerEvent| {
-        if let Some(before) = before.as_ref() {
-            before();
-        }
-        if let Some(raw) = raw_event(&event, &canvas, phase) {
-            let mut state = state.borrow_mut();
-            match phase {
-                TouchPhase::Down => state.pointer_down(raw),
-                TouchPhase::Move => state.pointer_move(raw),
-                TouchPhase::Up => state.pointer_up(raw),
-                TouchPhase::Cancel => state.pointer_cancel(raw),
-            }
-        }
-    })
 }

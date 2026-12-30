@@ -7,6 +7,14 @@ fn raw(id: u32, phase: PointerPhase, physical: [f32; 2], backing: [u32; 2]) -> R
         physical,
         backing_size: backing,
         timestamp_us: 0,
+        is_primary: false,
+    }
+}
+
+fn raw_primary(id: u32, phase: PointerPhase, physical: [f32; 2], backing: [u32; 2]) -> RawPointer {
+    RawPointer {
+        is_primary: true,
+        ..raw(id, phase, physical, backing)
     }
 }
 
@@ -79,4 +87,24 @@ fn blur_cancel_all_emits_cancel_for_active_pointers() {
     assert!((cancels[0].x - 30.0).abs() < 1e-4);
     assert!((cancels[0].y - 40.0).abs() < 1e-4);
     assert_eq!(cancels[1].pointer_id, 2);
+}
+
+#[test]
+fn primary_browser_mouse_normalizes_to_zero_and_hover_cursor_tracks() {
+    let mut q = PointerQueue::new();
+    let mapping = CanvasMapping::new([100, 100], fit_viewport_box(100, 100, 1.0), [100.0, 100.0]);
+    q.pointer_move(raw_primary(1, PointerPhase::Move, [25.0, 75.0], [100, 100]));
+    assert!(q.drain_mapped(&mapping).is_empty());
+    assert_eq!(q.take_cursor(&mapping), Some(Some([25.0, 75.0])));
+    q.cursor_leave();
+    assert_eq!(q.take_cursor(&mapping), Some(None));
+
+    // Chrome emits pointer_id = 1 with is_primary = true for mouse.
+    q.pointer_down(raw_primary(1, PointerPhase::Down, [10.0, 10.0], [100, 100]));
+    q.pointer_down(raw(2, PointerPhase::Down, [20.0, 20.0], [100, 100]));
+    q.pointer_up(raw_primary(1, PointerPhase::Up, [10.0, 10.0], [100, 100]));
+    let mapped = q.drain_mapped(&mapping);
+    assert_eq!(mapped[0].pointer_id, 0);
+    assert_ne!(mapped[1].pointer_id, 0);
+    assert_eq!(mapped[2].pointer_id, 0);
 }

@@ -241,6 +241,8 @@ fn spec_from_def(def: &EmitterDef) -> EmitterSpec {
         start_color: def.start_color,
         end_color: def.end_color,
         rate: def.rate,
+        uv_rect: None,
+        texture_slot: None,
     }
 }
 

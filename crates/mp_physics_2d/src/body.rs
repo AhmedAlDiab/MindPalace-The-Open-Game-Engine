@@ -62,6 +62,18 @@ pub struct RigidBody2D {
     pub angular_damping: f32,
     /// Gravity scale.
     pub gravity_scale: f32,
+    /// Optional per-body gravity vector overriding world gravity (finite-guarded).
+    pub gravity_override: Option<[f32; 2]>,
+    /// When `true`, overlaps emit trigger events without physical resolution.
+    pub is_sensor: bool,
+    /// Bitmask collision layer tested by `_into` spatial queries.
+    pub layer: u32,
+    /// When `true`, fast dynamic motion sweeps against static non-sensor bodies to prevent tunneling.
+    pub ccd: bool,
+    /// When `true`, integration is skipped until woken by contact, force, impulse, or [`Self::wake`].
+    pub sleeping: bool,
+    /// Consecutive ticks spent below configured sleep velocity thresholds.
+    pub sleep_ticks: u16,
 }
 
 impl RigidBody2D {
@@ -143,6 +155,12 @@ impl RigidBody2D {
             linear_damping: 0.0,
             angular_damping: 0.0,
             gravity_scale: 1.0,
+            gravity_override: None,
+            is_sensor: false,
+            layer: 1,
+            ccd: false,
+            sleeping: false,
+            sleep_ticks: 0,
         })
     }
 
@@ -205,6 +223,12 @@ impl RigidBody2D {
             linear_damping: 0.0,
             angular_damping: 0.0,
             gravity_scale: 0.0,
+            gravity_override: None,
+            is_sensor: false,
+            layer: 1,
+            ccd: false,
+            sleeping: false,
+            sleep_ticks: 0,
         })
     }
 
@@ -227,9 +251,52 @@ impl RigidBody2D {
         self
     }
 
+    /// Return a copy configured with a finite gravity scale multiplier.
+    pub fn with_gravity_scale(mut self, scale: f32) -> Self {
+        if scale.is_finite() {
+            self.gravity_scale = scale;
+        }
+        self
+    }
+
+    /// Return a copy configured with a finite per-body gravity vector override.
+    pub fn with_gravity_override(mut self, dir: [f32; 2]) -> Self {
+        if finite2(dir) {
+            self.gravity_override = Some(dir);
+        }
+        self
+    }
+
+    /// Return a copy configured as a sensor/trigger volume (`true`) or solid body (`false`).
+    pub fn with_sensor(mut self, is_sensor: bool) -> Self {
+        self.is_sensor = is_sensor;
+        self
+    }
+
+    /// Return a copy configured with the specified collision query layer bitmask.
+    pub fn with_layer(mut self, layer: u32) -> Self {
+        self.layer = layer;
+        self
+    }
+
+    /// Return a copy configured with continuous collision detection (`ccd`) enabled or disabled.
+    pub fn with_ccd(mut self, ccd: bool) -> Self {
+        self.ccd = ccd;
+        self
+    }
+
+    /// Clear sleeping state and reset consecutive sleep tick counter.
+    pub fn wake(&mut self) {
+        self.sleeping = false;
+        self.sleep_ticks = 0;
+    }
+
     /// Apply force.
     pub fn apply_force(&mut self, f: [f32; 2]) {
         if self.body_type == BodyType::Dynamic && finite2(f) {
+            if f[0] != 0.0 || f[1] != 0.0 {
+                self.wake();
+            }
             self.force = add(self.force, f);
         }
     }
@@ -237,6 +304,9 @@ impl RigidBody2D {
     /// Apply torque.
     pub fn apply_torque(&mut self, t: f32) {
         if self.body_type == BodyType::Dynamic && t.is_finite() {
+            if t != 0.0 {
+                self.wake();
+            }
             self.torque += t;
         }
     }
@@ -245,6 +315,9 @@ impl RigidBody2D {
     pub fn apply_impulse_at(&mut self, impulse: [f32; 2], world_point: [f32; 2]) {
         if self.body_type != BodyType::Dynamic || !finite2(impulse) || !finite2(world_point) {
             return;
+        }
+        if impulse[0] != 0.0 || impulse[1] != 0.0 {
+            self.wake();
         }
         let r = sub(world_point, self.world_center_of_mass());
         self.vel[0] += impulse[0] * self.inv_mass;

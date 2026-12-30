@@ -61,6 +61,10 @@ fn snap_ascii_and_dom_run_cpu_only_without_writing_png() {
     let dom = dom_json["dom"].as_array().unwrap();
     assert!(
         dom.iter()
+            .any(|n| n["name"] == "play_btn" && n["text"] == "Play")
+    );
+    assert!(
+        dom.iter()
             .any(|n| n["name"] == "secret_btn" && n["visible"] == false)
     );
     assert!(!dir.join("snap.png").exists());

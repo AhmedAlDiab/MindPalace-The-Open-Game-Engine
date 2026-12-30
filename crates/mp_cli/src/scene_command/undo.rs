@@ -129,8 +129,19 @@ pub(super) fn save_undo_snapshot(
         let _ = std::fs::remove_file(&tmp);
         CliError::asset(format!("could not commit undo snapshot: {error}"))
     })?;
+    sync_parent_dir(dir);
     Ok(undo_path)
 }
+
+#[cfg(unix)]
+fn sync_parent_dir(dir: &Path) {
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_parent_dir(_dir: &Path) {}
 
 enum UndoLoad {
     Missing,

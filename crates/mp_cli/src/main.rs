@@ -19,6 +19,7 @@
 //! See the [MindPalace Wiki](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/wiki) and [`llms.txt`](https://github.com/AhmedAlDiab/MindPalace-The-Open-Game-Engine/blob/main/llms.txt).
 
 mod agent_pack;
+mod android_heap;
 mod android_toolchain;
 mod api_diff;
 mod bake_atlas_command;
@@ -42,13 +43,16 @@ mod diagnostic;
 mod diagnostic_json;
 mod diff;
 mod diff_command;
+mod doctor_linux;
 mod doctor_timing;
 mod elf_align;
+mod engine_discover;
 mod engine_path;
 mod explain_command;
 mod fuzz_command;
 mod gen_sfx_command;
 mod genre_templates;
+mod graph_command;
 mod headless_env;
 mod help_command;
 mod icons;
@@ -58,6 +62,7 @@ mod manifest;
 mod map_command;
 mod mcp_command;
 mod new_project;
+mod new_project_layout;
 mod perceive_analysis;
 mod perceive_command;
 mod playtest_command;
@@ -79,9 +84,13 @@ mod schema_component;
 mod schema_digest;
 mod script_check;
 mod script_profile;
+mod script_run;
 mod serve_command;
 mod signing;
+mod sim_targets;
+mod sim_until;
 mod snap_diff;
+mod snap_expect_text;
 mod snap_filmstrip;
 mod snap_gif;
 mod snap_matrix;
@@ -100,6 +109,7 @@ mod verify_artifacts;
 mod verify_command;
 mod verify_device;
 mod verify_levels_command;
+mod version_skew;
 mod web_build;
 
 use std::collections::BTreeMap;
@@ -142,6 +152,100 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Subcommand)]
+enum GraphCommand {
+    /// Build or verify `.mp/graph/graph.json`.
+    Build {
+        /// Project directory or file inside a project.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Custom output artifact path (contained inside project root).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Rebuild in memory and exit 3 if the on-disk artifact differs.
+        #[arg(long)]
+        check: bool,
+        /// Exit 5 if the computed digest does not match this SHA-256 hex.
+        #[arg(long = "expect-digest")]
+        expect_digest: Option<String>,
+        /// Exit 1 if any diagnostic was recorded during extraction.
+        #[arg(long)]
+        strict: bool,
+        /// Print stage timings to stderr only (never into JSON).
+        #[arg(long)]
+        timings: bool,
+        /// Emit compact JSON summary.
+        #[arg(long)]
+        json: bool,
+        /// Lift summary list caps (within the 32 KB stdout ceiling).
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Check whether `.mp/graph/graph.json` exists and is up to date.
+    Status {
+        /// Project directory or file inside a project.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Custom artifact path (contained inside project root).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Emit compact JSON status (`< 1 KB`).
+        #[arg(long)]
+        json: bool,
+        /// List every stale file.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Query `.mp/graph/graph.json` (find, callers, callees, blast, snippet).
+    Query {
+        /// Project directory or file inside a project.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Query operation: `find`, `callers`, `callees`, `blast`, or `snippet`.
+        #[arg(long)]
+        op: String,
+        /// Symbol id, bare name, or substring query.
+        #[arg(long)]
+        symbol: Option<String>,
+        /// Filter `find` results by node kind.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Traversal direction for `blast` (`reverse` or `forward`).
+        #[arg(long, default_value = "reverse")]
+        direction: String,
+        /// Maximum BFS depth for `blast` (default 2, max 8).
+        #[arg(long)]
+        depth: Option<usize>,
+        /// Maximum returned items.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Maximum snippet bytes (default 2000).
+        #[arg(long = "max-bytes")]
+        max_bytes: Option<usize>,
+        /// Scope filter for `find` (`src` or `all`).
+        #[arg(long, default_value = "all")]
+        scope: String,
+        /// Exclude test files from `find` results.
+        #[arg(long = "exclude-tests")]
+        exclude_tests: bool,
+        /// Include `unknown`-confidence edges in `blast`.
+        #[arg(long = "include-ambiguous")]
+        include_ambiguous: bool,
+        /// Custom artifact path (contained inside project root).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Allow querying a stale artifact.
+        #[arg(long = "allow-stale")]
+        allow_stale: bool,
+        /// Emit compact JSON result.
+        #[arg(long)]
+        json: bool,
+        /// Lift default result caps (within 32 KB ceiling).
+        #[arg(long)]
+        verbose: bool,
+    },
 }
 
 #[derive(clap::Args)]
@@ -269,6 +373,12 @@ enum Command {
         /// Standalone genre starter skeleton: `arcade`, `puzzle`, `grid` or `card`.
         #[arg(long, value_name = "GENRE")]
         genre: Option<String>,
+        /// Optional manifest orientation: `portrait` or `landscape`.
+        #[arg(long, value_name = "ORIENTATION")]
+        orientation: Option<String>,
+        /// Optional logical canvas size `<W>x<H>` (each side `64..=8192`).
+        #[arg(long, value_name = "WxH")]
+        canvas: Option<String>,
         /// Emit machine-readable JSON on stdout.
         #[arg(long)]
         json: bool,
@@ -328,10 +438,20 @@ enum Command {
         expect_state: Option<PathBuf>,
         #[arg(long = "skip-snap")]
         skip_snap: bool,
+        #[arg(long = "skip-matrix")]
+        skip_matrix: bool,
+        /// Pass `--no-default-features` to host `cargo clippy` and `cargo test` for ALSA-free Linux CI.
+        #[arg(long = "no-audio")]
+        no_audio: bool,
         #[arg(long)]
         json: bool,
         #[arg(long)]
         verbose: bool,
+    },
+    /// Build or inspect the deterministic project knowledge graph.
+    Graph {
+        #[command(subcommand)]
+        command: GraphCommand,
     },
     /// Index the scene, its asset references and the owning Cargo packages.
     Map {
@@ -377,6 +497,12 @@ enum Command {
         /// Write the canonical state JSON to this file.
         #[arg(long = "dump-state")]
         dump_state: Option<PathBuf>,
+        /// Omit entities with `Visible: false` when writing `--dump-state`.
+        #[arg(long = "visible-only")]
+        visible_only: bool,
+        /// Include sorted `targets` (`widgets` and `entities`) in `--json` output.
+        #[arg(long = "dump-targets")]
+        dump_targets: bool,
         /// Fail with exit code 3 when `state_hash` differs from this value.
         #[arg(long)]
         expect: Option<String>,
@@ -384,6 +510,9 @@ enum Command {
         /// state differs from this JSON dump.
         #[arg(long = "expect-state")]
         expect_state: Option<PathBuf>,
+        /// Stop simulation early when `<entity>.<Component>.<field>==<value>` (or `!=`) matches.
+        #[arg(long, value_name = "PREDICATE")]
+        until: Option<String>,
         /// Include wall-clock `elapsed_ms` in `--json` (breaks byte-identical
         /// output between runs; omitted by default).
         #[arg(long)]
@@ -398,6 +527,9 @@ enum Command {
         /// Inject Unix seconds instead of a calendar date.
         #[arg(long, conflicts_with = "date", allow_hyphen_values = true)]
         time: Option<i64>,
+        /// Reuse the prebuilt host runner binary without invoking `cargo build`.
+        #[arg(long = "no-build")]
+        no_build: bool,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -467,6 +599,9 @@ enum Command {
         /// Optional PNG capture rendered at target tick `--at`.
         #[arg(long, value_name = "PNG")]
         snap_out: Option<PathBuf>,
+        /// Emit a compact entity/input diff between two ticks (`TICK_A TICK_B`).
+        #[arg(long, num_args = 2, value_names = ["TICK_A", "TICK_B"])]
+        diff: Option<Vec<u64>>,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -515,6 +650,9 @@ enum Command {
         /// Tick to simulate before rendering.
         #[arg(long, conflicts_with_all = ["gif", "filmstrip"])]
         tick: Option<u64>,
+        /// Input replay JSON script to apply before rendering.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
+        input: Option<PathBuf>,
         /// Deterministic RNG seed.
         #[arg(long)]
         seed: Option<u64>,
@@ -554,6 +692,9 @@ enum Command {
         /// Fail with exit 3 if canonical simulation state differs from the JSON file.
         #[arg(long = "expect-state", value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
         expect_state: Option<PathBuf>,
+        /// Assert `TextMsdf` entity text or UI widget/text label (`TARGET=EXPECTED`, repeatable).
+        #[arg(long = "expect-text", value_name = "TARGET=EXPECTED", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
+        expect_text: Vec<String>,
         /// Render multiple ticks into a single labelled contact-sheet PNG.
         #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "expect_state", "gif"])]
         filmstrip: bool,
@@ -566,8 +707,8 @@ enum Command {
         /// Composite debug outlines onto the capture (`bounds`, `colliders`, `ui`, `all`).
         #[arg(long = "debug-overlay", value_name = "LAYERS", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop"])]
         debug_overlay: Option<String>,
-        /// Number of frames to render with `--filmstrip` or `--gif` (default 8, 1..=32).
-        #[arg(long, conflicts_with = "ticks")]
+        /// Number of frames to render with `--filmstrip` or `--gif` (default 8, 1..=32; explicit `--ticks` is authoritative when both are given).
+        #[arg(long)]
         count: Option<usize>,
         /// Tick step between consecutive `--filmstrip` or `--gif` frames (default 6).
         #[arg(long, conflicts_with = "ticks")]
@@ -581,6 +722,12 @@ enum Command {
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
+        /// Reuse the prebuilt host runner binary without invoking `cargo build`.
+        #[arg(long = "no-build")]
+        no_build: bool,
+        /// Attach `ScriptPlugin` and run tick 0 / `on_init` before snapping (scripted projects).
+        #[arg(long = "run-init")]
+        run_init: bool,
     },
     /// Explain a CLI exit code (`0`–`5`) or structured error code.
     Explain {
@@ -601,7 +748,7 @@ enum Command {
         /// Deterministic RNG seed.
         #[arg(long, default_value_t = 42)]
         seed: u64,
-        /// Consecutive ticks an open modal may stay open before failing.
+        /// Consecutive ticks an open modal may stay open before failing (0 disables).
         #[arg(long = "max-modal-stall", default_value_t = 300)]
         max_modal_stall: u64,
         /// UTC date observed by the simulation (`YYYY-MM-DD`).
@@ -679,6 +826,9 @@ enum Command {
         /// Emit KV-cache-stable JSON.
         #[arg(long)]
         json: bool,
+        /// Use state-hash progress instead of spatial entity movement for non-spatial UI/card games.
+        #[arg(long = "non-spatial")]
+        non_spatial: bool,
         /// Bypass the 32 KB `--json` stdout cap.
         #[arg(long)]
         verbose: bool,
@@ -790,7 +940,7 @@ enum Command {
         #[command(subcommand)]
         kind: GenKind,
     },
-    /// Open the interactive desktop preview.
+    /// Open the interactive desktop preview, or serve a web bundle built with `mp build web` via `--port` / `--lan`.
     Preview {
         /// Draw a 9:20 phone frame around the content.
         #[arg(long)]
@@ -1078,6 +1228,24 @@ enum SceneCommand {
         #[arg(long)]
         verbose: bool,
     },
+    /// Generate typed Rust or Luau constants for scene entity and UI widget names.
+    Codegen {
+        /// Project directory or scene file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Target language (`rust` or `luau`).
+        #[arg(long, value_enum, default_value_t = scene_command::CodegenLang::Rust)]
+        lang: scene_command::CodegenLang,
+        /// Write generated output atomically to this path instead of stdout.
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` stdout cap.
+        #[arg(long)]
+        verbose: bool,
+    },
     /// Restore the previous scene bytes from the single-step undo snapshot.
     Undo {
         /// Project directory or scene file.
@@ -1160,6 +1328,27 @@ enum ScriptCommand {
         #[arg(long)]
         json: bool,
         /// Bypass the 8 KB `--json` cap.
+        #[arg(long)]
+        verbose: bool,
+    },
+    /// Execute a standalone `.luau` script or project entry and print `mp.log` lines/errors.
+    Run {
+        /// `.luau` script file or project directory.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Number of fixed ticks to execute (`0..=MAX_SIM_TICKS`).
+        #[arg(long, default_value_t = 1)]
+        ticks: u64,
+        /// Deterministic RNG seed override.
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        /// Optional explicit scene JSON file.
+        #[arg(long)]
+        scene: Option<PathBuf>,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Bypass the 32 KB `--json` cap.
         #[arg(long)]
         verbose: bool,
     },
@@ -1310,6 +1499,12 @@ enum BuildCommand {
         /// configured. Local checks only: such an artifact cannot be published.
         #[arg(long)]
         allow_debug_signing: bool,
+        /// Cap Gradle heap at `1g` and set `CARGO_BUILD_JOBS=1` for constrained machines.
+        #[arg(long = "low-memory")]
+        low_memory: bool,
+        /// Explicit Gradle JVM heap (`512m..=8g`), passed via `-Dorg.gradle.jvmargs=-Xmx<SIZE>`.
+        #[arg(long = "gradle-heap", value_name = "SIZE")]
+        gradle_heap: Option<String>,
         /// Comma-separated Cargo feature override; defaults to the manifest
         /// `[features]` table. Ad providers are mutually exclusive.
         #[arg(long)]
@@ -1326,14 +1521,23 @@ enum BuildCommand {
         /// Project directory.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Cargo package name to build from a workspace containing a `cdylib` member.
+        #[arg(short = 'p', long)]
+        package: Option<String>,
         /// Output directory (defaults to `<project>/dist/web`; relative explicit paths resolve against cwd).
         #[arg(long)]
         out: Option<PathBuf>,
         #[arg(long)]
         release: bool,
+        /// Force the dev/debug profile even when `Cargo.toml` defines `[profile.web]`.
+        #[arg(long)]
+        debug: bool,
         /// Bundle HTML, JS glue, base64 `.wasm`, and assets into one deterministic `index.html`.
         #[arg(long = "single-file")]
         single_file: bool,
+        /// Emit `.wasm`, JS glue, `mp_web.json`, and assets without generating `index.html`.
+        #[arg(long = "no-shell", visible_alias = "wasm-only", conflicts_with_all = ["playable", "single_file"])]
+        no_shell: bool,
         /// Playable-ad preset: enables `--single-file`, enforces a 5 MiB ceiling (or `--max-bytes`), `0` external URLs, and `0` WASI imports.
         #[arg(long)]
         playable: bool,
@@ -1343,6 +1547,9 @@ enum BuildCommand {
         /// Target web portal packaging wrapper (`none`, `itch`, `poki`, `crazygames`).
         #[arg(long, value_enum, default_value_t = web_build::PortalTarget::None)]
         portal: web_build::PortalTarget,
+        /// Compress `.rgba` assets to `.rgba.gz` during multi-file web staging.
+        #[arg(long = "compress-assets")]
+        compress_assets: bool,
         /// Validate an existing staged web bundle directory (`mp_web.json`) without rebuilding.
         #[arg(long = "validate-only")]
         validate_only: bool,
@@ -1428,6 +1635,15 @@ enum BakeCommand {
         /// Do not trim transparent sprite borders.
         #[arg(long = "no-trim")]
         no_trim: bool,
+        /// Integer nearest-neighbor pixel upscale factor (`1..=8`).
+        #[arg(long, default_value_t = 1)]
+        scale: u32,
+        /// Optional path to write a human-viewable PNG preview of the packed sheet.
+        #[arg(long = "preview-png")]
+        preview_png: Option<PathBuf>,
+        /// Texture sampling filter metadata written into `.atlas.json` (`linear` or `nearest`).
+        #[arg(long, default_value = "linear", value_parser = ["linear", "nearest"])]
+        filter: String,
         /// Emit machine-readable JSON on stdout.
         #[arg(long)]
         json: bool,
@@ -1618,7 +1834,19 @@ fn run_compiled(
     command: &str,
     args: Vec<String>,
 ) -> Result<u8, CliError> {
-    cargo::run(root, package, command, &args, json_requested())
+    let want_json = json_requested() || args.iter().any(|a| a == "--json");
+    cargo::run(root, package, command, &args, want_json)
+}
+
+/// Forward a command to a prebuilt `mp_runner` binary without invoking `cargo build`.
+fn run_compiled_no_build(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: Vec<String>,
+) -> Result<u8, CliError> {
+    let want_json = json_requested() || args.iter().any(|a| a == "--json");
+    cargo::run_no_build(root, package, command, &args, want_json)
 }
 
 fn main() -> ExitCode {
@@ -1656,6 +1884,8 @@ fn main() -> ExitCode {
             name,
             template,
             genre,
+            orientation,
+            canvas,
             json,
             verbose,
         } => cmd_new(
@@ -1663,6 +1893,8 @@ fn main() -> ExitCode {
             name,
             template.as_deref(),
             genre.as_deref(),
+            orientation.as_deref(),
+            canvas.as_deref(),
             cli.engine_path.as_deref(),
             json,
             verbose,
@@ -1689,6 +1921,8 @@ fn main() -> ExitCode {
             expect,
             expect_state,
             skip_snap,
+            skip_matrix,
+            no_audio,
             json,
             verbose,
         } => check_command::run(check_command::Options {
@@ -1700,9 +1934,76 @@ fn main() -> ExitCode {
             expect,
             expect_state,
             skip_snap,
+            skip_matrix,
+            no_audio,
             json,
             verbose,
         }),
+        Command::Graph { command } => match command {
+            GraphCommand::Build {
+                path,
+                out,
+                check,
+                expect_digest,
+                strict,
+                timings,
+                json,
+                verbose,
+            } => graph_command::run_build(graph_command::GraphBuildOptions {
+                path,
+                out,
+                check,
+                expect_digest,
+                strict,
+                timings,
+                json,
+                verbose,
+            }),
+            GraphCommand::Status {
+                path,
+                out,
+                json,
+                verbose,
+            } => graph_command::run_status(graph_command::GraphStatusOptions {
+                path,
+                out,
+                json,
+                verbose,
+            }),
+            GraphCommand::Query {
+                path,
+                op,
+                symbol,
+                kind,
+                direction,
+                depth,
+                limit,
+                max_bytes,
+                scope,
+                exclude_tests,
+                include_ambiguous,
+                out,
+                allow_stale,
+                json,
+                verbose,
+            } => graph_command::query::run_query(graph_command::query::GraphQueryOptions {
+                path,
+                op,
+                symbol,
+                kind,
+                direction,
+                depth,
+                limit,
+                max_bytes,
+                scope,
+                exclude_tests,
+                include_ambiguous,
+                out,
+                allow_stale,
+                json,
+                verbose,
+            }),
+        },
         Command::Map {
             json,
             verbose,
@@ -1737,12 +2038,16 @@ fn main() -> ExitCode {
             seed,
             input,
             dump_state,
+            visible_only,
+            dump_targets,
             expect,
             expect_state,
+            until,
             timings,
             metrics,
             date,
             time,
+            no_build,
             json,
             verbose,
             path,
@@ -1757,9 +2062,13 @@ fn main() -> ExitCode {
             SimOutput {
                 json,
                 timings,
+                visible_only,
+                dump_targets,
                 metrics,
+                until,
                 date,
                 time,
+                no_build,
                 verbose,
             },
         ),
@@ -1795,6 +2104,7 @@ fn main() -> ExitCode {
             date,
             watch,
             snap_out,
+            diff,
             json,
             verbose,
             path,
@@ -1808,6 +2118,7 @@ fn main() -> ExitCode {
             date,
             watch,
             snap_out,
+            diff: diff.and_then(|v| (v.len() == 2).then(|| (v[0], v[1]))),
             json,
             verbose,
         }),
@@ -1839,6 +2150,7 @@ fn main() -> ExitCode {
             scene,
             shots,
             tick,
+            input,
             seed,
             date,
             out,
@@ -1852,6 +2164,7 @@ fn main() -> ExitCode {
             diff,
             fail_on_change,
             expect_state,
+            expect_text,
             filmstrip,
             gif,
             delay_ms,
@@ -1861,6 +2174,8 @@ fn main() -> ExitCode {
             ticks,
             verbose,
             json,
+            no_build,
+            run_init,
         } => {
             let tick = tick.unwrap_or(0);
             if matrix && (out.is_some() || width.is_some() || height.is_some()) {
@@ -1983,15 +2298,19 @@ fn main() -> ExitCode {
                     Ok(target_scene) => cmd_snap(
                         &target_scene,
                         tick,
+                        input.as_deref(),
                         seed,
                         date.as_deref(),
                         &out,
                         width,
                         height,
                         expect_state.as_deref(),
+                        &expect_text,
                         debug_overlay.as_deref(),
                         verbose,
                         json,
+                        no_build,
+                        run_init,
                     ),
                     Err(err) => Err(err),
                 }
@@ -2107,6 +2426,13 @@ fn main() -> ExitCode {
                 json,
                 verbose,
             } => scene_command::run_stats(&path, strict_assets, json, verbose),
+            SceneCommand::Codegen {
+                path,
+                lang,
+                out,
+                json,
+                verbose,
+            } => scene_command::run_codegen(&path, lang, out.as_deref(), json, verbose),
         },
         Command::Schema { command } => match command {
             SchemaCommand::Digest {
@@ -2139,6 +2465,21 @@ fn main() -> ExitCode {
                 date,
                 input,
                 max_instructions,
+                json,
+                verbose,
+            }),
+            ScriptCommand::Run {
+                path,
+                ticks,
+                seed,
+                scene,
+                json,
+                verbose,
+            } => script_run::run(script_run::ScriptRunOptions {
+                path,
+                ticks,
+                seed,
+                scene,
                 json,
                 verbose,
             }),
@@ -2212,6 +2553,7 @@ fn main() -> ExitCode {
             width,
             height,
             json,
+            non_spatial,
             verbose,
         } => playtest_command::run(playtest_command::PlaytestOptions {
             path: &path,
@@ -2226,6 +2568,7 @@ fn main() -> ExitCode {
             width,
             height,
             json,
+            non_spatial,
             verbose,
         }),
         Command::Verify {
@@ -2475,6 +2818,8 @@ fn main() -> ExitCode {
                 apk,
                 aab,
                 allow_debug_signing,
+                low_memory,
+                gradle_heap,
                 features,
                 json,
                 path,
@@ -2486,6 +2831,8 @@ fn main() -> ExitCode {
                     apk,
                     aab,
                     allow_debug_signing,
+                    low_memory,
+                    gradle_heap,
                     json,
                 },
                 features.as_deref(),
@@ -2493,23 +2840,31 @@ fn main() -> ExitCode {
             ),
             BuildCommand::Web {
                 path,
+                package,
                 out,
                 release,
+                debug,
                 single_file,
+                no_shell,
                 playable,
                 max_bytes,
                 portal,
+                compress_assets,
                 validate_only,
                 json,
                 verbose,
             } => web_build::cmd_build_web(web_build::WebBuildOptions {
                 path: &path,
+                package: package.as_deref(),
                 out: out.as_deref(),
                 release,
+                debug,
                 single_file,
+                no_shell,
                 playable,
                 max_bytes,
                 portal,
+                compress_assets,
                 validate_only,
                 json_output: json,
                 verbose,
@@ -2554,15 +2909,24 @@ fn json_requested() -> bool {
         .any(|arg| arg.to_str() == Some("--json"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_new(
     path: &Path,
     name: Option<String>,
     template: Option<&str>,
     genre: Option<&str>,
+    orientation: Option<&str>,
+    canvas: Option<&str>,
     engine_flag: Option<&Path>,
     json_output: bool,
     verbose: bool,
 ) -> Result<u8, CliError> {
+    let layout = new_project_layout::LayoutOptions {
+        orientation: orientation
+            .map(new_project_layout::Orientation::parse)
+            .transpose()?,
+        canvas: canvas.map(new_project_layout::parse_canvas).transpose()?,
+    };
     let project_name = name.unwrap_or_else(|| {
         path.file_name()
             .and_then(|name| name.to_str())
@@ -2570,8 +2934,14 @@ fn cmd_new(
             .unwrap_or("game")
             .to_owned()
     });
-    let report =
-        new_project::scaffold_with_options(path, &project_name, template, genre, engine_flag)?;
+    let report = new_project::scaffold_with_layout_options(
+        path,
+        &project_name,
+        template,
+        genre,
+        engine_flag,
+        layout,
+    )?;
     if json_output {
         print_json_with(&report.to_json(path), verbose);
     } else {
@@ -2768,6 +3138,21 @@ fn validate_input_script(path: &Path, json_output: bool, verbose: bool) -> Resul
 }
 
 fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, CliError> {
+    if let Err(err) = check_command::ensure_input_path_exists(path) {
+        if json_output {
+            print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": err.code,
+                    "command": "validate",
+                    "error": err.message,
+                }),
+                verbose,
+            );
+            return Err(err.reported_if(true));
+        }
+        return Err(err);
+    }
     if path.is_file()
         && path
             .file_name()
@@ -2817,6 +3202,7 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                     }
                 }
                 if !asset_report.errors.is_empty() {
+                    validate_hints::enrich_missing_assets(&mut asset_report, &scene_path);
                     if json_output {
                         validate_hints::enrich(&mut asset_report);
                         let truncated = validate_hints::cap_for_json(&mut asset_report);
@@ -2891,10 +3277,38 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
                 asset_report.warnings = schema_warnings;
             }
             mp_runtime::fx::append_transition_warnings(&file, &scene, &mut asset_report);
+            validate_hints::append_ui_font_warning(&file, &scene, &scene_path, &mut asset_report);
+            if let Ok(settings) = manifest::Manifest::for_input(&scene_path)
+                && !settings.validation.required_entities.is_empty()
+            {
+                let mut present: std::collections::BTreeSet<&str> =
+                    std::collections::BTreeSet::new();
+                for entity in &scene.root_entities {
+                    if let Some(name) = entity.name.as_deref() {
+                        present.insert(name);
+                    }
+                }
+                for req in &settings.validation.required_entities {
+                    if !present.contains(req.as_str()) {
+                        asset_report.errors.push(mp_schema::ValidationError {
+                            code: "MISSING_REQUIRED_ENTITY".to_owned(),
+                            file: file.clone(),
+                            path: "$.root_entities".to_owned(),
+                            message: format!(
+                                "required entity `{req}` from [validation].required_entities is missing"
+                            ),
+                            hint: format!(
+                                "add an entity named `{req}` to root_entities or update mindpalace.toml"
+                            ),
+                        });
+                    }
+                }
+            }
             if asset_report.errors.is_empty() {
                 validate_material_shaders_gpu(&scene, &scene_path, &file, &mut asset_report);
             }
             if !asset_report.errors.is_empty() {
+                validate_hints::enrich_missing_assets(&mut asset_report, &scene_path);
                 if json_output {
                     validate_hints::enrich(&mut asset_report);
                     let truncated = validate_hints::cap_for_json(&mut asset_report);
@@ -2940,6 +3354,18 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
             Ok(0)
         }
         Err(mut report) => {
+            if report.errors.iter().any(|e| e.code == "UNKNOWN_FIELD") {
+                let root = mp_platform::assets::project_root(&scene_path);
+                for skew in version_skew::check_project_version_skew(&root) {
+                    report.warnings.push(mp_schema::ValidationError {
+                        code: "VERSION_SKEW".to_owned(),
+                        file: file.clone(),
+                        path: "$".to_owned(),
+                        message: skew,
+                        hint: "align the installed `mp` CLI version with your project's `mindpalace-*` crates".to_owned(),
+                    });
+                }
+            }
             if json_output {
                 validate_hints::enrich(&mut report);
                 let truncated = validate_hints::cap_for_json(&mut report);
@@ -2966,11 +3392,17 @@ fn cmd_validate(path: &Path, json_output: bool, verbose: bool) -> Result<u8, Cli
 struct SimOutput {
     json: bool,
     timings: bool,
+    visible_only: bool,
+    dump_targets: bool,
     /// Optional deterministic per-frame metrics format (`json`, `jsonl`, `csv`).
     metrics: Option<String>,
+    /// Optional early-stop predicate (`<entity>.<Component>.<field>==<value>`).
+    until: Option<String>,
     /// Raw `--date`; `None` means the reproducible 2026-01-01 default.
     date: Option<String>,
     time: Option<i64>,
+    /// Reuse a prebuilt host runner binary without invoking `cargo build`.
+    no_build: bool,
     /// Bypass the 32 KB `--json` stdout cap.
     verbose: bool,
 }
@@ -2995,6 +3427,21 @@ fn cmd_sim(
     expect_state: Option<&Path>,
     output: SimOutput,
 ) -> Result<u8, CliError> {
+    if let Err(err) = check_command::ensure_input_path_exists(path) {
+        if output.json {
+            print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": err.code,
+                    "command": "sim",
+                    "error": err.message,
+                }),
+                output.verbose,
+            );
+            return Err(err.reported_if(true));
+        }
+        return Err(err);
+    }
     let settings = manifest::Manifest::for_input(path)?;
     if ticks > mp_runtime::MAX_SIM_TICKS {
         return Err(CliError::validation(format!(
@@ -3006,6 +3453,11 @@ fn cmd_sim(
     let timings = output.timings;
     let verbose = output.verbose;
     let script = input.map(diagnostic::read_input_script).transpose()?;
+    let until_pred = output
+        .until
+        .as_deref()
+        .map(sim_until::UntilPredicate::parse)
+        .transpose()?;
     let seed = mp_tools::launch_defaults::effective_seed(
         seed.or_else(|| script.as_ref().and_then(|script| script.seed)),
         settings.sim.as_ref(),
@@ -3060,9 +3512,15 @@ fn cmd_sim(
                 "--dump-state".to_owned(),
                 absolute_path(dump)?.display().to_string(),
             ]);
+            if output.visible_only {
+                args.push("--visible-only".to_owned());
+            }
         }
         if let Some(expect) = expect {
             args.extend(["--expect".to_owned(), expect.to_owned()]);
+        }
+        if let Some(until) = output.until.as_deref() {
+            args.extend(["--until".to_owned(), until.to_owned()]);
         }
         if let Some(state) = expect_state {
             args.extend([
@@ -3076,11 +3534,17 @@ fn cmd_sim(
         if timings {
             args.push("--timings".to_owned());
         }
+        if output.dump_targets {
+            args.push("--dump-targets".to_owned());
+        }
         if json_output {
             args.push("--json".to_owned());
         }
         if verbose {
             args.push("--verbose".to_owned());
+        }
+        if output.no_build {
+            return run_compiled_no_build(&root, &package, "sim", args);
         }
         return run_compiled(&root, &package, "sim", args);
     }
@@ -3118,10 +3582,24 @@ fn cmd_sim(
         .transpose()
         .map_err(CliError::validation)?;
     // Simulation never reads the wall clock: a daily seed must replay.
+    app.set_headless(true);
     app.set_utc_date_override(Some(date));
     app.set_utc_timestamp_override(output.time);
+    let mut stopped_early = false;
+    let mut matched_tick: Option<u64> = None;
     let metrics_rows = if metrics_format.is_some() {
         Some(collect_sim_metrics(&mut app, script, ticks))
+    } else if let Some(pred) = &until_pred {
+        let mut replay = mp_runtime::replay::Replay::new(&mut app, script);
+        for _ in 0..ticks {
+            replay.step(&mut app);
+            if pred.matches(&app.snapshot()) {
+                stopped_early = true;
+                matched_tick = Some(app.tick());
+                break;
+            }
+        }
+        None
     } else {
         diagnostic::run_replay(&mut app, script, ticks);
         None
@@ -3131,7 +3609,8 @@ fn cmd_sim(
     let elapsed = started.elapsed();
 
     if let Some(dump_path) = dump_state {
-        headless_env::write_atomic(dump_path, canonical.as_bytes())?;
+        let dumped = app.dump_state_string(output.visible_only);
+        headless_env::write_atomic(dump_path, dumped.as_bytes())?;
     }
 
     let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
@@ -3158,6 +3637,11 @@ fn cmd_sim(
             println!("entities    {}", snapshot.entities.len());
             println!("state_hash  {}", snapshot.state_hash);
             println!("elapsed     {elapsed_ms:.3} ms");
+            if settings.features.scripting {
+                println!(
+                    "note        scripting is enabled; built-in mp sim runs data-only without Luau — use mp script profile or built host for script verification"
+                );
+            }
         }
     }
 
@@ -3255,6 +3739,11 @@ fn cmd_sim(
             "utc_date": mp_runtime::calendar::format_utc_date(app.utc_date()),
             "day_index": app.utc_day_index(),
         });
+        if settings.features.scripting {
+            value["note"] = json!(
+                "scripting is enabled; built-in mp sim runs data-only without Luau — use mp script profile or built host for script verification"
+            );
+        }
         // Wall-clock timing is opt-in so two identical `mp sim --json` runs
         // produce byte-identical stdout.
         let dropped = app.dropped_colliders();
@@ -3264,6 +3753,13 @@ fn cmd_sim(
         if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
             value["metrics_format"] = json!(fmt.as_str());
             value["metrics"] = mp_tools::sim_metrics::to_json_value(rows);
+        }
+        if stopped_early {
+            value["stopped_early"] = json!(true);
+            value["matched_tick"] = json!(matched_tick);
+        }
+        if output.dump_targets {
+            value["targets"] = sim_targets::dump_targets_json(app.scene(), &snapshot);
         }
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
@@ -3312,16 +3808,24 @@ fn collect_sim_metrics(
 fn cmd_snap(
     scene_path: &Path,
     tick: u64,
+    input: Option<&Path>,
     seed: Option<u64>,
     date: Option<&str>,
     out: &Path,
     width: Option<u32>,
     height: Option<u32>,
     expect_state: Option<&Path>,
+    expect_text: &[String],
     debug_overlay: Option<&str>,
     verbose: bool,
     json_output: bool,
+    no_build: bool,
+    run_init: bool,
 ) -> Result<u8, CliError> {
+    let text_assertions: Vec<snap_expect_text::TextAssertion> = expect_text
+        .iter()
+        .map(|raw| snap_expect_text::TextAssertion::parse(raw))
+        .collect::<Result<_, _>>()?;
     let overlay_layers = debug_overlay
         .map(snap_overlay::OverlayLayers::parse)
         .transpose()?;
@@ -3332,10 +3836,14 @@ fn cmd_snap(
             mp_runtime::MAX_SIM_TICKS
         )));
     }
-    let seed = mp_tools::launch_defaults::effective_seed(seed, settings.sim.as_ref());
+    let script = input.map(diagnostic::read_input_script).transpose()?;
+    let seed = mp_tools::launch_defaults::effective_seed(
+        seed.or_else(|| script.as_ref().and_then(|s| s.seed)),
+        settings.sim.as_ref(),
+    );
     let date = sim_date(
         date,
-        None,
+        script.as_ref().and_then(|s| s.date.as_deref()),
         settings
             .sim
             .as_ref()
@@ -3363,6 +3871,12 @@ fn cmd_snap(
             "--out".to_owned(),
             absolute_path(out)?.display().to_string(),
         ];
+        if let Some(input) = input {
+            args.extend([
+                "--input".to_owned(),
+                absolute_path(input)?.display().to_string(),
+            ]);
+        }
         if let Some(width) = width {
             args.extend(["--width".to_owned(), width.to_string()]);
         }
@@ -3375,11 +3889,17 @@ fn cmd_snap(
                 absolute_path(expected)?.display().to_string(),
             ]);
         }
+        for raw in expect_text {
+            args.extend(["--expect-text".to_owned(), raw.clone()]);
+        }
         if json_output {
             args.push("--json".to_owned());
         }
         if verbose {
             args.push("--verbose".to_owned());
+        }
+        if no_build {
+            return run_compiled_no_build(&root, &package, "snap", args);
         }
         return run_compiled(&root, &package, "snap", args);
     }
@@ -3396,18 +3916,40 @@ fn cmd_snap(
     let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
         mp_platform::assets::project_root(scene_path),
     ));
-    let mut app = mp_runtime::GameApp::from_scene_with_source(
-        scene,
-        seed,
-        source.clone(),
-        scene_path.to_path_buf(),
-    )
+    let script_plugin = if run_init && settings.features.scripting {
+        let entry = mp_platform::assets::project_root(scene_path).join("scripts/main.luau");
+        std::fs::read_to_string(&entry).ok().map(|src| {
+            mp_script::ScriptPlugin::from_source(
+                "scripts/main.luau",
+                &src,
+                mp_script::ScriptConfig::default(),
+            )
+        })
+    } else {
+        None
+    };
+    let mut app = if let Some(plugin) = script_plugin.as_ref() {
+        mp_runtime::GameApp::from_scene_with_source_and_plugin(
+            scene,
+            seed,
+            source.clone(),
+            scene_path.to_path_buf(),
+            plugin,
+        )
+    } else {
+        mp_runtime::GameApp::from_scene_with_source(
+            scene,
+            seed,
+            source.clone(),
+            scene_path.to_path_buf(),
+        )
+    }
     .map_err(|error| CliError::validation(error.to_string()))?;
     app.set_utc_date_override(Some(date));
-    if tick == 0 {
+    if tick == 0 && script.is_none() {
         app.prepare_initial_frame();
     } else {
-        app.run_ticks(tick);
+        diagnostic::run_replay(&mut app, script, tick);
     }
 
     let mut renderer = HeadlessRenderer::new(width, height)
@@ -3567,6 +4109,34 @@ fn cmd_snap(
             return Err(CliError::divergence(message));
         }
     }
+    let text_assertions_passed = if !text_assertions.is_empty() {
+        match snap_expect_text::evaluate_all(&app, ui.as_ref(), &text_assertions) {
+            Ok(n) => Some(n),
+            Err(mismatch) => {
+                let err_json = snap_expect_text::mismatch_json(
+                    &scene_path.display().to_string(),
+                    &out.display().to_string(),
+                    app.tick(),
+                    &mismatch,
+                );
+                if json_output {
+                    if verbose {
+                        print_json_verbose(&err_json);
+                    } else {
+                        print_json(&err_json);
+                    }
+                    return Ok(EXIT_DIVERGENCE);
+                }
+                return Err(CliError::divergence(
+                    err_json["error"]
+                        .as_str()
+                        .unwrap_or("text assertion failed"),
+                ));
+            }
+        }
+    } else {
+        None
+    };
     if json_output {
         let mut value = json!({
             "ok": true,
@@ -3601,6 +4171,9 @@ fn cmd_snap(
                 "safe_area": counts.safe_area,
                 "pixels_drawn": counts.pixels_drawn,
             });
+        }
+        if let Some(passed) = text_assertions_passed {
+            value["text_assertions_passed"] = json!(passed);
         }
         if verbose {
             print_json_verbose(&value);
@@ -3717,6 +4290,7 @@ fn cmd_record(
     )
 }
 
+#[cfg(feature = "preview")]
 fn cmd_preview_with(
     path: &Path,
     phone_frame: bool,
@@ -3811,6 +4385,21 @@ fn cmd_preview_with(
         _ => CliError::toolchain(error.to_string()),
     })?;
     Ok(0)
+}
+
+#[cfg(not(feature = "preview"))]
+fn cmd_preview_with(
+    _path: &Path,
+    _phone_frame: bool,
+    _overlays: &[String],
+    _shader: Option<&Path>,
+    _seed: Option<u64>,
+    _date: Option<mp_runtime::calendar::UtcDate>,
+    _record_out: Option<&Path>,
+) -> Result<u8, CliError> {
+    Err(CliError::toolchain(
+        "desktop window preview disabled; rebuild with --features preview or use mp preview --port 8080",
+    ))
 }
 
 pub(crate) fn failure_fields(report: &mut Value, code: u8, message: &str) {
@@ -4102,7 +4691,13 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
             true,
             None,
         ),
-        Err(message) => (None, None, false, Some(message.clone())),
+        Err(message) => {
+            if crate::engine_path::is_standalone_unset(engine_flag) {
+                (None, Some("standalone"), true, None)
+            } else {
+                (None, None, false, Some(message.clone()))
+            }
+        }
     };
 
     let mut warnings = Vec::new();
@@ -4121,6 +4716,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
     }
     let extras = toolchain_preflight::probe_doctor_extras();
     warnings.extend(extras.warnings());
+    warnings.extend(version_skew::check_project_version_skew(Path::new(".")));
     let mut report = json!({
         "ok": ok,
         "mp_version": env!("CARGO_PKG_VERSION"),
@@ -4195,6 +4791,9 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
             "cache dir   {}",
             extras.shared_target_dir.as_deref().unwrap_or("unavailable")
         );
+        if let Some(linux_summary) = extras.linux.summary_line() {
+            println!("linux deps  {linux_summary}");
+        }
         println!("engine_ok   {engine_ok}");
         for warning in report["warnings"].as_array().into_iter().flatten() {
             if let Some(warning) = warning.as_str() {
@@ -4320,6 +4919,9 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             max_size,
             pot,
             no_trim,
+            scale,
+            preview_png,
+            filter,
             json,
             verbose,
         } => bake_atlas_command::run(bake_atlas_command::BakeAtlasOptions {
@@ -4334,6 +4936,13 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             max_size,
             pot,
             no_trim,
+            scale,
+            preview_png,
+            filter: if filter == "nearest" {
+                mp_schema::assets::AtlasFilter::Nearest
+            } else {
+                mp_schema::assets::AtlasFilter::Linear
+            },
             json,
             verbose,
         }),

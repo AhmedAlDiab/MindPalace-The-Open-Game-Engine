@@ -10,6 +10,24 @@ use serde_json::Value;
 use super::error::{ErrorClass, Failure, excerpt_from};
 use super::project::ProjectPlan;
 
+/// Effective Cargo build profile selected for `mp build web`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WebBuildProfile {
+    Dev,
+    Release,
+    Web,
+}
+
+impl WebBuildProfile {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dev => "dev",
+            Self::Release => "release",
+            Self::Web => "web",
+        }
+    }
+}
+
 pub(crate) struct CargoArtifact {
     pub(crate) path: PathBuf,
     pub(crate) cargo_wasm_bytes: u64,
@@ -17,7 +35,7 @@ pub(crate) struct CargoArtifact {
 
 pub(crate) fn build_wasm(
     plan: &ProjectPlan,
-    release: bool,
+    profile: WebBuildProfile,
     scripting_toolchain: Option<&super::toolchain::WebScriptingToolchain>,
 ) -> Result<CargoArtifact, Failure> {
     let mut command = Command::new("cargo");
@@ -34,8 +52,14 @@ pub(crate) fn build_wasm(
     if let Some(toolchain) = scripting_toolchain {
         toolchain.apply_env(&mut command);
     }
-    if release {
-        command.arg("--release");
+    match profile {
+        WebBuildProfile::Dev => {}
+        WebBuildProfile::Release => {
+            command.arg("--release");
+        }
+        WebBuildProfile::Web => {
+            command.args(["--profile", "web"]);
+        }
     }
     let output = command.output().map_err(|error| {
         Failure::new(
@@ -51,7 +75,7 @@ pub(crate) fn build_wasm(
             ErrorClass::Cargo,
             format!("cargo build failed for package `{}`", plan.package),
         )
-        .with_excerpt(excerpt_from(&log)));
+        .with_excerpt(extract_rustc_excerpt(&log)));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     select_artifact(plan, &stdout)
@@ -86,8 +110,8 @@ fn cargo_failure_log(stdout: &str, stderr: &str) -> String {
 }
 
 fn select_artifact(plan: &ProjectPlan, stdout: &str) -> Result<CargoArtifact, Failure> {
-    let manifest = plan.root.join("Cargo.toml");
-    let expected_manifest = fs::canonicalize(&manifest).map_err(|error| {
+    let manifest = &plan.manifest_path;
+    let expected_manifest = fs::canonicalize(manifest).map_err(|error| {
         Failure::new(
             ErrorClass::Artifact,
             format!("could not resolve {}: {error}", manifest.display()),
@@ -137,10 +161,22 @@ fn select_artifact(plan: &ProjectPlan, stdout: &str) -> Result<CargoArtifact, Fa
     }
     let artifact = &matches[0];
     let filenames = artifact.get("filenames").and_then(Value::as_array);
-    let filename = match filenames {
-        Some(files) if files.len() == 1 => files[0].as_str(),
-        _ => None,
-    };
+    let filename = filenames.and_then(|files| {
+        let wasm_files: Vec<&str> = files
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| Path::new(name).extension().and_then(|e| e.to_str()) == Some("wasm"))
+            .collect();
+        if wasm_files.len() == 1 {
+            return Some(wasm_files[0]);
+        }
+        let expected = format!("{}.wasm", plan.out_name);
+        let exact: Vec<&str> = wasm_files
+            .into_iter()
+            .filter(|name| Path::new(name).file_name().and_then(|f| f.to_str()) == Some(&expected))
+            .collect();
+        (exact.len() == 1).then(|| exact[0])
+    });
     let Some(filename) = filename else {
         return Err(Failure::new(
             ErrorClass::Artifact,
@@ -218,4 +254,91 @@ fn select_artifact(plan: &ProjectPlan, stdout: &str) -> Result<CargoArtifact, Fa
         path: canonical,
         cargo_wasm_bytes: meta.len(),
     })
+}
+
+/// Extract the first complete rustc compiler error block (up to 20 lines / 2 KiB),
+/// skipping summary-only `error: could not compile ...` lines. Falls back to
+/// `excerpt_from(log)` when no structured error block is present.
+pub(crate) fn extract_rustc_excerpt(log: &str) -> Vec<String> {
+    let is_summary = |s: &str| {
+        s.starts_with("error: could not compile ")
+            || s.starts_with("error: aborting due to ")
+            || s.starts_with("error: build failed")
+    };
+    let lines: Vec<String> = log.lines().map(crate::build_log::sanitize_line).collect();
+    let start = lines.iter().position(|line| {
+        let trimmed = line.trim_start();
+        (trimmed.starts_with("error[") || trimmed.starts_with("error:")) && !is_summary(trimmed)
+    });
+    let Some(start) = start else {
+        return excerpt_from(log);
+    };
+    let mut out = Vec::new();
+    let mut total_bytes = 0usize;
+    for (idx, line) in lines[start..].iter().enumerate() {
+        let trimmed_end = line.trim_end();
+        let trimmed_start = trimmed_end.trim_start();
+        if idx > 0
+            && (trimmed_start.starts_with("error[")
+                || trimmed_start.starts_with("error:")
+                || trimmed_start.starts_with("warning:")
+                || trimmed_start.starts_with("For more information about this error"))
+        {
+            break;
+        }
+        if idx > 0 && trimmed_end.is_empty() {
+            if !out.is_empty() {
+                break;
+            }
+            continue;
+        }
+        let clipped: String = trimmed_end.chars().take(300).collect();
+        let next_bytes = total_bytes + clipped.len() + 1;
+        if out.len() >= 20 || (next_bytes > 2048 && !out.is_empty()) {
+            break;
+        }
+        total_bytes = next_bytes;
+        out.push(clipped);
+    }
+    if out.is_empty() {
+        excerpt_from(log)
+    } else {
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_rustc_excerpt_surfaces_real_error_block_before_summary() {
+        let stderr = r#"   Compiling my_game v0.1.0 (/tmp/my_game)
+error[E0433]: failed to resolve: use of undeclared type `Foo`
+  --> src/lib.rs:12:9
+   |
+12 |     let x = Foo::new();
+   |             ^^^ use of undeclared type `Foo`
+   |
+   = help: consider importing this struct
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `my_game` (lib) due to 1 previous error
+"#;
+        let excerpt = extract_rustc_excerpt(stderr);
+        assert!(!excerpt.is_empty());
+        assert!(excerpt[0].contains("error[E0433]"), "{excerpt:?}");
+        assert!(
+            excerpt.iter().any(|l| l.contains("--> src/lib.rs:12:9")),
+            "{excerpt:?}"
+        );
+        assert!(
+            excerpt.iter().any(|l| l.contains("Foo::new()")),
+            "{excerpt:?}"
+        );
+        assert!(
+            !excerpt.iter().any(|l| l.contains("could not compile")),
+            "summary line should not crowd out root cause: {excerpt:?}"
+        );
+    }
 }

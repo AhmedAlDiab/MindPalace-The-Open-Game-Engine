@@ -115,6 +115,24 @@ impl MusicStage {
         Ok(self.stream.pump(self.budget)?)
     }
 
+    /// Seek deterministically to `seconds` from the start of the active track.
+    pub fn seek_seconds(&mut self, seconds: f32) -> bool {
+        if self.errored {
+            return false;
+        }
+        self.stream.seek_seconds(seconds)
+    }
+
+    /// Enable or disable seamless looping on the active music stream.
+    pub fn set_looping(&mut self, looping: bool) {
+        self.stream.set_looping(looping);
+    }
+
+    /// Return whether the active music stream loops at EOF.
+    pub fn is_looping(&self) -> bool {
+        self.stream.is_looping()
+    }
+
     /// Whether the decoder reached end of stream or a failure stopped it.
     pub fn is_finished(&self) -> bool {
         self.errored || self.stream.is_finished()
@@ -276,5 +294,61 @@ mod tests {
         let first = consumer.pop().unwrap();
         assert_ne!(first.left, 0.0);
         assert_eq!(stage.pump().unwrap(), 1, "one slot frees one frame");
+    }
+
+    #[test]
+    fn seek_seconds_advances_rewinds_clamps_and_guards_non_finite() {
+        let mut app = app_with_audio();
+        app.open_music_stream(TONE.to_vec()).unwrap();
+        assert!(!app.seek_music(f32::NAN));
+        assert!(!app.seek_music(f32::INFINITY));
+
+        assert!(app.seek_music(0.25));
+        let (feed, _consumer) = rtrb::RingBuffer::new(32_768);
+        let mut stream = MusicStream::open_ogg(TONE.to_vec(), feed).unwrap();
+        assert!(!stream.seek_seconds(f32::NAN));
+        assert!(stream.seek_seconds(0.25));
+        let mut mid_frames = 0usize;
+        for _ in 0..64 {
+            if stream.is_finished() {
+                break;
+            }
+            mid_frames += stream.pump(4_096).unwrap();
+        }
+        assert!(
+            mid_frames > 0 && mid_frames < 23_552,
+            "mid_frames={mid_frames}"
+        );
+
+        let (feed2, _consumer2) = rtrb::RingBuffer::new(32_768);
+        let mut stream2 = MusicStream::open_ogg(TONE.to_vec(), feed2).unwrap();
+        assert!(stream2.seek_seconds(0.25));
+        let mut mid_frames2 = 0usize;
+        for _ in 0..64 {
+            if stream2.is_finished() {
+                break;
+            }
+            mid_frames2 += stream2.pump(4_096).unwrap();
+        }
+        assert_eq!(mid_frames, mid_frames2, "seek must be deterministic");
+
+        assert!(stream.seek_seconds(-5.0));
+        assert!(!stream.is_finished());
+        assert!(stream.seek_seconds(99.0));
+        assert!(stream.is_finished());
+    }
+
+    #[test]
+    fn open_music_stream_accepts_wav_looping_and_seeking() {
+        let samples = vec![0.25_f32; 480 * 2];
+        let clip = mp_audio::Clip::from_boxed(samples.into_boxed_slice()).unwrap();
+        let wav = mp_audio::wav_encode::encode_wav_pcm16(&clip);
+        let mut app = app_with_audio();
+        app.open_music_stream(wav).expect("WAV music stream opens");
+        assert!(app.set_music_looping(true));
+        assert!(app.music_mut().unwrap().is_looping());
+        assert!(app.seek_music(0.002));
+        assert!(app.pump_music().unwrap() > 0);
+        app.stop_music().unwrap();
     }
 }

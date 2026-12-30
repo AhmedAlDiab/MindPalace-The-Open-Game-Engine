@@ -6,9 +6,16 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::CliError;
+
+#[path = "preview_server_http.rs"]
+mod http;
+
+use self::http::{content_type, sanitize_rel_path, write_status};
 
 /// Default port for `mp preview --lan` / `--port`.
 pub(crate) const DEFAULT_PORT: u16 = 8080;
@@ -75,80 +82,48 @@ fn resolve_web_root(path: &Path) -> Result<PathBuf, CliError> {
             CliError::asset(format!("could not resolve {}: {e}", dist_web.display()))
         });
     }
+    if let Some(custom) = resolve_last_web_out(path) {
+        return Ok(custom);
+    }
     Err(CliError::asset(format!(
-        "no web bundle found at {} (expected index.html or dist/web/index.html; run `mp build web` first)",
+        "no web bundle found at {} (expected index.html, dist/web/index.html, or .mp/last-web-out; run `mp build web` first)",
         path.display()
     )))
 }
 
+fn resolve_last_web_out(project_dir: &Path) -> Option<PathBuf> {
+    let marker = project_dir.join(".mp").join("last-web-out");
+    let raw = std::fs::read_to_string(marker).ok()?;
+    let rel = raw.trim();
+    if rel.is_empty() || rel.contains('\\') || rel.starts_with('/') {
+        return None;
+    }
+    let rel_path = Path::new(rel);
+    if rel_path.is_absolute()
+        || !rel_path
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    let root_canon = project_dir.canonicalize().ok()?;
+    let candidate = root_canon.join(rel_path).canonicalize().ok()?;
+    if candidate.starts_with(&root_canon) && candidate.join("index.html").is_file() {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REQUEST_LINE_BYTES: u64 = 8_192;
+const MAX_CONCURRENT_CLIENTS: usize = 32;
 
-fn percent_decode_segment(seg: &str) -> Option<String> {
-    let bytes = seg.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hi = bytes.get(i + 1)?;
-            let lo = bytes.get(i + 2)?;
-            let hex = [*hi, *lo];
-            let s = core::str::from_utf8(&hex).ok()?;
-            let val = u8::from_str_radix(s, 16).ok()?;
-            out.push(val);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
+struct ActiveGuard(Arc<AtomicUsize>);
 
-fn sanitize_rel_path(raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.split('?').next()?.split('#').next()?;
-    let rel = trimmed.trim_start_matches('/');
-    if rel.is_empty() {
-        return Some(PathBuf::from("index.html"));
-    }
-    let mut out = PathBuf::new();
-    for seg in rel.split('/') {
-        let decoded = percent_decode_segment(seg)?;
-        if decoded.is_empty() || decoded == "." || decoded == ".." {
-            return None;
-        }
-        if decoded
-            .bytes()
-            .any(|b| b == b'/' || b == b'\\' || b < 0x20 || b == 0x7f)
-        {
-            return None;
-        }
-        let mut comps = Path::new(&decoded).components();
-        match (comps.next(), comps.next()) {
-            (Some(Component::Normal(part)), None) => out.push(part),
-            _ => return None,
-        }
-    }
-    (!out.as_os_str().is_empty()).then_some(out)
-}
-
-fn content_type(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("html") => "text/html; charset=utf-8",
-        Some("js" | "mjs") => "text/javascript; charset=utf-8",
-        Some("wasm") => "application/wasm",
-        Some("json") => "application/json; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("png") => "image/png",
-        Some("svg") => "image/svg+xml",
-        Some("wav") => "audio/wav",
-        Some("ogg") => "audio/ogg",
-        _ => "application/octet-stream",
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -167,55 +142,41 @@ fn handle_client(root: &Path, mut stream: TcpStream) {
         return;
     }
     if !line.ends_with('\n') && n as u64 >= MAX_REQUEST_LINE_BYTES {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
-        );
+        write_status(&mut stream, "400 Bad Request");
         return;
     }
     let mut parts = line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
     if method != "GET" && method != "HEAD" {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n"
-        );
+        write_status(&mut stream, "405 Method Not Allowed");
         return;
     }
     let Some(rel) = sanitize_rel_path(target) else {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
-        );
+        write_status(&mut stream, "400 Bad Request");
         return;
     };
-    let candidate = root.join(rel);
+    let Ok(live_root) = root.canonicalize() else {
+        write_status(&mut stream, "503 Service Unavailable");
+        return;
+    };
+    let candidate = live_root.join(rel);
     let Ok(canonical) = candidate.canonicalize() else {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
-        );
+        write_status(&mut stream, "404 Not Found");
         return;
     };
-    if !canonical.starts_with(root) || !canonical.is_file() {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"
-        );
+    if !canonical.starts_with(&live_root) || !canonical.is_file() {
+        write_status(&mut stream, "403 Forbidden");
         return;
     }
     let Ok(bytes) = std::fs::read(&canonical) else {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n"
-        );
+        write_status(&mut stream, "500 Internal Server Error");
         return;
     };
     let mime = content_type(&canonical);
     let _ = write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         bytes.len()
     );
     if method == "GET" {
@@ -223,9 +184,41 @@ fn handle_client(root: &Path, mut stream: TcpStream) {
     }
 }
 
+fn dispatch_client(
+    root: &Arc<PathBuf>,
+    active: &Arc<AtomicUsize>,
+    mut stream: TcpStream,
+) -> Option<std::thread::JoinHandle<()>> {
+    let mut reserved = false;
+    loop {
+        let cur = active.load(Ordering::Acquire);
+        if cur >= MAX_CONCURRENT_CLIENTS {
+            break;
+        }
+        if active
+            .compare_exchange_weak(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            reserved = true;
+            break;
+        }
+    }
+    if !reserved {
+        write_status(&mut stream, "503 Service Unavailable");
+        return None;
+    }
+    let guard = ActiveGuard(Arc::clone(active));
+    let root_path = Arc::clone(root);
+    Some(std::thread::spawn(move || {
+        let _guard = guard;
+        handle_client(&root_path, stream);
+    }))
+}
+
 /// Start the static preview HTTP server for a built web bundle directory.
 pub(crate) fn serve_web_dir(path: &Path, port: u16, lan: bool) -> Result<u8, CliError> {
-    let root = resolve_web_root(path)?;
+    let root = Arc::new(resolve_web_root(path)?);
+    let active = Arc::new(AtomicUsize::new(0));
     let config = PreviewBindConfig { port, lan };
     let listener = TcpListener::bind(config.bind_addr())
         .map_err(|e| CliError::toolchain(format!("could not bind {}: {e}", config.bind_addr())))?;
@@ -237,7 +230,7 @@ pub(crate) fn serve_web_dir(path: &Path, port: u16, lan: bool) -> Result<u8, Cli
         println!("LAN: {lan_url}");
     }
     for stream in listener.incoming().flatten() {
-        handle_client(&root, stream);
+        let _ = dispatch_client(&root, &active, stream);
     }
     Ok(0)
 }

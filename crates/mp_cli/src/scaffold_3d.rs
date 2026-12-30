@@ -11,6 +11,9 @@ use crate::scaffold::{
 };
 use crate::templates;
 
+#[path = "scaffold_3d_src.rs"]
+mod src;
+
 /// Write a standalone 3D Cargo workspace parameterized by [`EngineDepMode`].
 pub fn write_3d_project_with_mode(
     root: &Path,
@@ -118,115 +121,23 @@ strip = false
     );
     std::fs::write(root.join("core/Cargo.toml"), core_cargo).map_err(io_error)?;
 
-    let core_lib = format!(
-        r#"//! 3D game logic and `RenderStage` shared by Android, desktop, and `mp snap`.
-
-use mp_render::{{Color, GpuBackend, LoadOp, TextureFormat}};
-use mp_render_3d::{{
-    Camera3D, DepthOps3D, DirectionalLight, DrawItem3D, DrawList3D, MaterialId, ObjectUniform,
-    Renderer3D, rotation_y,
-}};
-use mp_runtime::RenderStage;
-use mp_runtime::prelude::*;
-use mp_runtime::render::FrameContext;
-
-#[derive(Default)]
-pub struct {ident};
-
-impl GamePlugin for {ident} {{
-    fn register(&self, _app: &mut GameApp) {{}}
-
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    fn render_stage(
-        &self,
-        backend: &mut dyn GpuBackend,
-        format: TextureFormat,
-    ) -> Option<Box<dyn RenderStage>> {{
-        let mut renderer = Renderer3D::new(backend, format).ok()?;
-        let material = renderer.default_material_id(backend).ok()?;
-        Some(Box::new(Stage3d {{
-            renderer,
-            material,
-            draw_list: DrawList3D::with_capacity(4, 0, 0),
-            camera: Camera3D::default(),
-            light: DirectionalLight::default(),
-            angle: 0.0,
-        }}))
-    }}
-
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    fn render_stage(
-        &self,
-        _backend: &mut dyn GpuBackend,
-        _format: TextureFormat,
-    ) -> Option<Box<dyn RenderStage>> {{
-        None
-    }}
-}}
-
-#[allow(dead_code)]
-struct Stage3d {{
-    renderer: Renderer3D,
-    material: MaterialId,
-    draw_list: DrawList3D,
-    camera: Camera3D,
-    light: DirectionalLight,
-    angle: f32,
-}}
-
-impl RenderStage for Stage3d {{
-    fn name(&self) -> &'static str {{
-        "stage_3d"
-    }}
-
-    fn clears_color(&self) -> bool {{
-        true
-    }}
-
-    fn prepare(&mut self, app: &GameApp, _width: u32, _height: u32) {{
-        self.angle = app.tick() as f32 * 0.04;
-        self.draw_list.clear();
-        let model = rotation_y(self.angle);
-        let mesh = self.renderer.mesh().slice();
-        self.draw_list.push(DrawItem3D {{
-            mesh,
-            material: self.material,
-            object: ObjectUniform::new(model, [0.35, 0.72, 0.96, 1.0], 32.0, 0.5),
-            cast_shadows: true,
-            depth_override: None,
-        }});
-    }}
-
-    fn draw(&mut self, frame: &mut FrameContext<'_>) {{
-        self.renderer.begin_frame();
-        self.renderer.draw_list(
-            frame.backend,
-            frame.cmd,
-            frame.target,
-            frame.width,
-            frame.height,
-            &self.camera,
-            &self.light,
-            &mut self.draw_list,
-            LoadOp::Clear(Color::rgb(0.08, 0.10, 0.16)),
-            DepthOps3D::CLEAR_DISCARD,
-        );
-    }}
-}}
-"#
-    );
+    let core_lib = src::core_lib_rs(&ident);
     std::fs::write(root.join("core/src/lib.rs"), core_lib).map_err(io_error)?;
 
     let host_cargo = format!(
-        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n{c_run}\n"
+        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n\n[target.'cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))'.dependencies]\n{c_run}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 
     let host_main = format!(
-        "use {core_ident}::{ident};\n\n\
+        "#[cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))]\n\
+         use {core_ident}::{ident};\n\n\
+         #[cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))]\n\
          fn main() -> std::process::ExitCode {{\n\
          \x20   mp_runner::host::run::<{ident}>()\n\
-         }}\n"
+         }}\n\n\
+         #[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n\
+         fn main() {{}}\n"
     );
     std::fs::write(root.join("host/src/main.rs"), host_main).map_err(io_error)?;
     std::fs::write(root.join(".cargo/config.toml"), read_cargo_config(mode)?).map_err(io_error)?;
@@ -274,7 +185,7 @@ fn template_3d_crates_io_mode_emits_versioned_manifests_and_wasm_entry() {
     let root = std::env::temp_dir().join(format!("mp-3d-cio-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     crate::project::scaffold(&root, "demo-3d").unwrap();
-    write_3d_project_with_mode(&root, "demo-3d", EngineDepMode::CratesIo("0.20.0")).unwrap();
+    write_3d_project_with_mode(&root, "demo-3d", EngineDepMode::CratesIo("0.21.0")).unwrap();
     assert!(!root.join("rust-toolchain.toml").exists());
     assert!(root.join(".cargo/config.toml").is_file());
     for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
@@ -284,10 +195,14 @@ fn template_3d_crates_io_mode_emits_versioned_manifests_and_wasm_entry() {
         assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
     }
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.20.0""#));
+    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.21.0""#));
     assert!(cargo.contains(r#"wasm-bindgen = "=0.2.130""#));
     let lib = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
     assert!(lib.contains("#[wasm_bindgen::prelude::wasm_bindgen(start)]"));
     assert!(lib.contains("mp_web::start_3d(Demo3d)"));
+    let host_cargo = std::fs::read_to_string(root.join("host/Cargo.toml")).unwrap();
+    assert!(host_cargo.contains(
+        r#"[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]"#
+    ));
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -22,11 +22,18 @@ fn ev(tick: u64, x: f32, y: f32, phase: TouchPhase) -> InputEvent {
     InputEvent {
         tick,
         target: None,
+        target_name: None,
         x,
         y,
         phase,
         pointer_id: 0,
         timestamp_us: None,
+        key: None,
+        pad: None,
+        button: None,
+        pressed: None,
+        axis: None,
+        value: None,
     }
 }
 
@@ -40,11 +47,6 @@ pub(crate) fn run_fuzz<G: GamePlugin + Default>(raw: &[String]) -> Result<(), Ru
     let ticks = validate_ticks("--ticks", args.number("--ticks", 10_000u64)?)?;
     let seed = args.number("--seed", 42u64)?;
     let max_modal_stall = args.number("--max-modal-stall", 300u64)?;
-    if max_modal_stall == 0 {
-        return Err(RunnerError::validation(
-            "--max-modal-stall must be greater than zero",
-        ));
-    }
     let date_text = args.value("--date").unwrap_or("2026-01-01");
     let date = mp_runtime::calendar::parse_utc_date(date_text)
         .ok_or_else(|| RunnerError::validation(format!("invalid --date value: {date_text}")))?;
@@ -290,7 +292,7 @@ fn run_with_detectors(
             } else {
                 0
             };
-            if modal_stall >= max_modal_stall {
+            if max_modal_stall > 0 && modal_stall >= max_modal_stall {
                 return Some(FuzzFault {
                     kind: FuzzFaultKind::StuckModal,
                     tick: t,

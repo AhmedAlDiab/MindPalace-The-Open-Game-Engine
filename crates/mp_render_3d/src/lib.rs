@@ -42,6 +42,7 @@ pub mod shader;
 mod shader_lighting;
 pub mod shader_modules;
 pub mod skinning;
+pub mod spring_arm;
 pub mod textured;
 /// Uniforms module.
 pub mod uniforms;
@@ -52,8 +53,8 @@ pub use animation::{
     sample_clip_into,
 };
 pub use camera::{
-    Camera3D, Projection3D, look_at, mat_mul, orthographic, orthographic_standard_z, perspective,
-    rotation_y,
+    Camera3D, IDENTITY, Mat4, Projection3D, look_at, mat_mul, orthographic,
+    orthographic_standard_z, perspective, rotation_x, rotation_y, rotation_z, scale, translation,
 };
 pub use camera_rig::Camera3DRig;
 pub use capabilities::{BASELINE_3D_TEXTURE_FORMAT, validate_baseline_3d};
@@ -76,12 +77,13 @@ pub use material::{
     InstanceData3D, Material3D, MaterialDesc3D, MaterialId, MaterialUniform, MeshLayout3D,
     PassKind3D, VertexSemantic3D,
 };
-pub use mesh::{Mesh3D, MeshSlice3D, Vertex3D, cube};
+pub use mesh::{Mesh3D, MeshSlice3D, Vertex3D, cube, cube_unit};
 pub use mesh_io::{
     MAX_MESH_INDICES, MAX_MESH_VERTICES, MESH_MAGIC, MESH_VERSION, MeshData, encode_mesh_bytes,
     load_mesh_bytes, parse_mesh_bytes,
 };
 pub use morph::{MAX_MORPH_TARGETS, MorphState3D, MorphTarget3D, apply_morph_weights};
+pub use mp_core::{SlideResult3, move_and_slide_3d};
 pub use mpm2::{
     BakedAsset3D, BakedLod3D, FLAG_HAS_ANIMATIONS, FLAG_HAS_LODS, FLAG_HAS_MORPHS, FLAG_HAS_SKIN,
     FLAG_MESHOPT_COMPRESSED, MPM2_MAGIC, MPM2_VERSION, parse_baked_asset_bytes,
@@ -93,6 +95,7 @@ pub use skinning::{
     Joint3D, MAX_SKIN_JOINTS, Skeleton3D, SkeletonPose3D, SkinUniform, SkinUniformRing,
     SkinVertex3D, eval_skin_matrices,
 };
+pub use spring_arm::SpringArm3D;
 pub use textured::{DEFAULT_3D_TEXTURED_SHADER, Pipeline3DConfig, Texture3D};
 pub use uniforms::{DirectionalLight, ObjectUniform, SceneUniform, normal_matrix_from_model};
 pub use wgsl_preprocess::{

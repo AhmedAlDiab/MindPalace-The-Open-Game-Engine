@@ -22,7 +22,7 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
     let mut project_value = Value::Null;
     let mut project_failure: Option<Failure> = None;
     if let Some(path) = path {
-        match project::preflight(path) {
+        match project::preflight(path, None) {
             Ok(plan) => {
                 required = Some(plan.required_bindgen.clone());
                 project_is_scripted = plan.scripting;
@@ -149,6 +149,13 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
         "web_scripting": {
             "required": project_is_scripted,
             "installed": wasi_installed,
+            "status": if wasi_installed {
+                "ok"
+            } else if project_is_scripted {
+                "missing"
+            } else {
+                "optional_missing"
+            },
             "wasi_sdk_path": wasi_path,
             "error": wasi_error,
         },

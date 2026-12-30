@@ -18,6 +18,8 @@ use mp_runtime::{GameApp, GamePlugin, InputScript};
 use mp_schema::{Scene, validate_scene};
 use serde_json::{Value, json};
 
+#[path = "host_checks.rs"]
+mod checks;
 pub(crate) mod render;
 
 pub(crate) const EXIT_VALIDATION: u8 = 1;
@@ -34,7 +36,7 @@ pub(crate) const SIM_DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RunnerError {
     code: u8,
-    message: String,
+    pub(crate) message: String,
 }
 
 impl RunnerError {
@@ -88,6 +90,28 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
         return ExitCode::from(EXIT_VALIDATION);
     };
     let result = match command.as_str() {
+        "-h" | "--help" => {
+            println!("{}", usage());
+            return ExitCode::SUCCESS;
+        }
+        "sim" if wants_help(args) => {
+            println!(
+                "usage: game sim [--path DIR] [--scene FILE] [--ticks N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--time SECS] [--expect HASH] [--expect-state FILE] [--dump-state FILE] [--visible-only] [--metrics json|jsonl|csv] [--timings] [--json] [--verbose]"
+            );
+            return ExitCode::SUCCESS;
+        }
+        "snap" if wants_help(args) => {
+            println!(
+                "usage: game snap [--scene FILE] [--shots FILE] [--tick N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--out FILE] [--width N] [--height N] [--matrix] [--query EXPR] [--ascii] [--dom] [--crop SPEC] [--hide-ui] [--hide-gameplay] [--expect-state FILE] [--json] [--verbose]"
+            );
+            return ExitCode::SUCCESS;
+        }
+        "preview" if wants_help(args) => {
+            println!(
+                "usage: game preview [--path DIR] [--scene FILE] [--phone-frame] [--overlays LIST] [--shader FILE] [--window-width N] [--window-height N] [--seed N] [--date YYYY-MM-DD] [--record-out FILE]"
+            );
+            return ExitCode::SUCCESS;
+        }
         "sim" => sim::<G>(args),
         "snap" => snap::<G>(args),
         "preview" => preview::<G>(args),
@@ -100,13 +124,27 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
             return ExitCode::from(EXIT_VALIDATION);
         }
     };
+    let json_flag = args.iter().any(|a| a == "--json");
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {}", error.message);
+            if json_flag && !matches!(error.code, EXIT_DIVERGENCE) {
+                print_json(&json!({
+                    "ok": false,
+                    "exit_code": error.code,
+                    "command": command,
+                    "error": error.message,
+                }));
+            } else {
+                eprintln!("error: {}", error.message);
+            }
             ExitCode::from(error.code)
         }
     }
+}
+
+fn wants_help(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "--help" || arg == "-h")
 }
 
 fn usage() -> String {
@@ -124,7 +162,7 @@ impl Args {
     pub(crate) fn parse(command: &str, args: &[String]) -> Result<Self, RunnerError> {
         let (flags, values): (&[&str], &[&str]) = match command {
             "sim" => (
-                &["--json", "--timings", "--verbose"],
+                &["--json", "--timings", "--verbose", "--visible-only"],
                 &[
                     "--path",
                     "--scene",
@@ -135,6 +173,7 @@ impl Args {
                     "--time",
                     "--expect",
                     "--expect-state",
+                    "--until",
                     "--dump-state",
                     "--metrics",
                 ],
@@ -162,6 +201,7 @@ impl Args {
                     "--query",
                     "--crop",
                     "--expect-state",
+                    "--expect-text",
                 ],
             ),
             "fuzz" => (
@@ -237,7 +277,10 @@ impl Args {
                     "unknown {command} flag: {key}"
                 )));
             }
-            if key != "--query" && parsed.values.iter().any(|(previous, _)| previous == key) {
+            if key != "--query"
+                && key != "--expect-text"
+                && parsed.values.iter().any(|(previous, _)| previous == key)
+            {
                 return Err(RunnerError::validation(format!(
                     "duplicate {command} flag: {key}"
                 )));
@@ -361,12 +404,30 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         .map(mp_tools::sim_metrics::MetricsFormat::parse)
         .transpose()
         .map_err(RunnerError::validation)?;
+    app.set_headless(true);
     app.set_utc_date_override(Some(date));
     if args.value("--time").is_some() {
         app.set_utc_timestamp_override(Some(args.number("--time", 0i64)?));
     }
+    let until_pred = args
+        .value("--until")
+        .map(checks::UntilPredicate::parse)
+        .transpose()?;
+    let mut stopped_early = false;
+    let mut matched_tick: Option<u64> = None;
     let metrics_rows = if metrics_format.is_some() {
         Some(collect_sim_metrics(&mut app, script, ticks))
+    } else if let Some(pred) = &until_pred {
+        let mut replay = mp_runtime::replay::Replay::new(&mut app, script);
+        for _ in 0..ticks {
+            replay.step(&mut app);
+            if pred.matches(&app.snapshot()) {
+                stopped_early = true;
+                matched_tick = Some(app.tick());
+                break;
+            }
+        }
+        None
     } else {
         run_sim_replay(&mut app, script, ticks);
         None
@@ -470,7 +531,8 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     }
     if let Some(path) = args.value("--dump-state") {
         create_output_parent(Path::new(path))?;
-        std::fs::write(path, &canonical)
+        let dumped = app.dump_state_string(args.flag("--visible-only"));
+        std::fs::write(path, dumped)
             .map_err(|error| RunnerError::asset(format!("could not write {path}: {error}")))?;
     }
     if args.flag("--json") {
@@ -493,6 +555,30 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         if let (Some(fmt), Some(rows)) = (metrics_format, metrics_rows.as_deref()) {
             value["metrics_format"] = json!(fmt.as_str());
             value["metrics"] = mp_tools::sim_metrics::to_json_value(rows);
+        }
+        if stopped_early {
+            value["stopped_early"] = json!(true);
+            value["matched_tick"] = json!(matched_tick);
+        }
+        if args.flag("--dump-targets") {
+            let mut entities: Vec<(u64, String)> = snapshot
+                .entities
+                .iter()
+                .map(|entity| {
+                    (
+                        entity.id,
+                        entity.name.clone().unwrap_or_else(|| entity.id.to_string()),
+                    )
+                })
+                .collect();
+            entities.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            value["targets"] = json!({
+                "widgets": [],
+                "entities": entities
+                    .into_iter()
+                    .map(|(id, name)| json!({ "id": id, "name": name }))
+                    .collect::<Vec<_>>(),
+            });
         }
         if args.flag("--timings") {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);
@@ -749,6 +835,33 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             return Err(RunnerError::divergence(message));
         }
     }
+    let expect_text: Vec<&str> = args
+        .values
+        .iter()
+        .filter(|(k, _)| k == "--expect-text")
+        .map(|(_, v)| v.as_str())
+        .collect();
+    let text_assertions_passed = if !expect_text.is_empty() {
+        let mut expect_ui = None;
+        app.present_headless_ui(&mut expect_ui);
+        match checks::check_expect_text(
+            &app,
+            expect_ui.as_ref(),
+            &scene_path.display().to_string(),
+            out,
+            &expect_text,
+        ) {
+            Ok(n) => Some(n),
+            Err((err, payload)) => {
+                if args.flag("--json") {
+                    print_json_capped(&payload, args.flag("--verbose"));
+                }
+                return Err(err);
+            }
+        }
+    } else {
+        None
+    };
     if args.flag("--json") {
         let info = renderer.adapter_info();
         let mut value = json!({
@@ -765,6 +878,9 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             "adapter": info.name,
             "backend": info.backend,
         });
+        if let Some(passed) = text_assertions_passed {
+            value["text_assertions_passed"] = json!(passed);
+        }
         if let Some(diag) = &ui_diag {
             // Summary by default; `--verbose` keeps the full widget array.
             value["ui"] = if args.flag("--verbose") {
@@ -1039,7 +1155,9 @@ pub(crate) fn upload_assets(
 
 /// Print a payload, capped at 32 KB unless the caller asked for `--verbose`.
 pub(crate) fn print_json_capped(value: &Value, verbose: bool) {
+    use std::io::Write;
     println!("{}", serialize_json_capped(value, verbose));
+    let _ = std::io::stdout().flush();
 }
 
 pub(crate) fn serialize_json_capped(value: &Value, verbose: bool) -> String {
@@ -1048,7 +1166,9 @@ pub(crate) fn serialize_json_capped(value: &Value, verbose: bool) -> String {
 }
 
 pub(crate) fn print_json(value: &Value) {
+    use std::io::Write;
     println!("{}", serialize_json(value));
+    let _ = std::io::stdout().flush();
 }
 
 fn serialize_json(value: &Value) -> String {
@@ -1634,5 +1754,24 @@ mod tests {
             std::fs::read(&explicit_png).unwrap()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn subcommands_accept_help_and_exit_zero() {
+        #[derive(Default)]
+        struct HelpPlugin;
+        impl GamePlugin for HelpPlugin {
+            fn register(&self, _app: &mut GameApp) {}
+        }
+        for args in [
+            vec!["--help".into()],
+            vec!["-h".into()],
+            vec!["sim".into(), "--help".into()],
+            vec!["snap".into(), "-h".into()],
+            vec!["preview".into(), "--help".into()],
+        ] {
+            let code = run_with_args::<HelpPlugin>(&args);
+            assert_eq!(code, ExitCode::SUCCESS, "args={args:?}");
+        }
     }
 }

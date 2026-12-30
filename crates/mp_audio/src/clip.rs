@@ -78,10 +78,24 @@ impl ClipBank {
     }
 
     /// Adds an owned clip and returns its stable ID.
+    ///
+    /// Logs a warning when the registered clip contains only silence (`peak == 0.0`).
     pub fn add_clip(&mut self, clip: Clip) -> Result<ClipId, ClipError> {
         let id = u32::try_from(self.clips.len()).map_err(|_| ClipError::TooManyClips)?;
+        let (peak, _) = samples_peak_rms(clip.samples());
+        if peak == 0.0 {
+            log::warn!(
+                "ClipBank: registered silent clip (id={id}, frames={})",
+                clip.frames()
+            );
+        }
         self.clips.push(clip);
         Ok(ClipId(id))
+    }
+
+    /// Returns `(peak_abs, rms)` amplitude for `id`, or `None` if `id` is out of range.
+    pub fn clip_peak_rms(&self, id: ClipId) -> Option<(f32, f32)> {
+        self.get(id).map(|clip| samples_peak_rms(clip.samples()))
     }
 
     /// Validates and adds interleaved stereo samples without an extra copy.
@@ -108,6 +122,24 @@ impl ClipBank {
     pub fn into_shared(self) -> Arc<Self> {
         Arc::new(self)
     }
+}
+
+fn samples_peak_rms(samples: &[f32]) -> (f32, f32) {
+    if samples.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut peak = 0.0_f32;
+    let mut sum_sq = 0.0_f64;
+    for &raw in samples {
+        let s = if raw.is_finite() { raw } else { 0.0 };
+        let abs = s.abs();
+        if abs > peak {
+            peak = abs;
+        }
+        sum_sq += f64::from(s) * f64::from(s);
+    }
+    let rms = (sum_sq / samples.len() as f64).sqrt() as f32;
+    (peak, rms)
 }
 
 /// An error encountered while constructing a clip or clip bank.
@@ -186,5 +218,8 @@ mod tests {
         assert!(bank.get(ClipId(2)).is_none());
         let shared = bank.into_shared();
         assert_eq!(shared.get(second).unwrap().samples(), &[1.0, 1.0]);
+        assert_eq!(shared.clip_peak_rms(first), Some((0.0, 0.0)));
+        assert_eq!(shared.clip_peak_rms(second), Some((1.0, 1.0)));
+        assert_eq!(shared.clip_peak_rms(ClipId(99)), None);
     }
 }

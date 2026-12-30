@@ -5,27 +5,39 @@ use std::path::Path;
 
 use super::error::{ErrorClass, Failure};
 
-pub(crate) fn resolve_required_version(root: &Path) -> Result<String, Failure> {
-    let manifest_path = root.join("Cargo.toml");
-    let text = std::fs::read_to_string(&manifest_path).map_err(|error| {
+pub(crate) fn resolve_required_version(
+    root: &Path,
+    package_manifest: &Path,
+) -> Result<String, Failure> {
+    let text = std::fs::read_to_string(package_manifest).map_err(|error| {
         Failure::new(
             ErrorClass::Project,
-            format!("could not read {}: {error}", manifest_path.display()),
+            format!("could not read {}: {error}", package_manifest.display()),
         )
     })?;
     let cargo: toml::Value = toml::from_str(&text).map_err(|error| {
         Failure::new(
             ErrorClass::Project,
-            format!("invalid {}: {error}", manifest_path.display()),
+            format!("invalid {}: {error}", package_manifest.display()),
         )
     })?;
-    let dependency = find_dependency(&cargo).ok_or_else(|| {
-        Failure::new(
-            ErrorClass::Project,
-            "Cargo.toml must declare a `wasm-bindgen` dependency in [dependencies], \
-             [target.*.dependencies], or [workspace.dependencies]",
-        )
-    })?;
+    let root_manifest = root.join("Cargo.toml");
+    let root_cargo = if package_manifest != root_manifest && root_manifest.is_file() {
+        std::fs::read_to_string(&root_manifest)
+            .ok()
+            .and_then(|s| toml::from_str::<toml::Value>(&s).ok())
+    } else {
+        None
+    };
+    let dependency = find_dependency(&cargo)
+        .or_else(|| root_cargo.as_ref().and_then(find_dependency))
+        .ok_or_else(|| {
+            Failure::new(
+                ErrorClass::Project,
+                "Cargo.toml must declare a `wasm-bindgen` dependency in [dependencies], \
+                 [target.*.dependencies], or [workspace.dependencies]",
+            )
+        })?;
     let mut fallback = version_spec(dependency);
     if fallback.is_none() && uses_workspace(dependency) {
         fallback = workspace_version(root);

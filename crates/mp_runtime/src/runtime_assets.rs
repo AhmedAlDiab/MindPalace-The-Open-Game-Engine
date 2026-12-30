@@ -60,6 +60,7 @@ pub struct TextureUpload<'a> {
     width: u32,
     height: u32,
     srgb: bool,
+    filter: mp_render::FilterMode,
 }
 
 impl TextureUpload<'_> {
@@ -70,12 +71,13 @@ impl TextureUpload<'_> {
         backend: &mut impl mp_render::AsyncGpuBackend,
     ) -> Result<mp_render_2d::Texture2D, String> {
         let bytes = self.read_image()?;
-        mp_render_2d::Texture2D::from_rgba8(
+        mp_render_2d::Texture2D::from_rgba8_with_filter(
             backend,
             self.width,
             self.height,
             &bytes,
             self.srgb,
+            self.filter,
             self.label(),
         )
         .map_err(|error| format!("{}: {error}", self.image.display()))
@@ -87,12 +89,13 @@ impl TextureUpload<'_> {
         backend: &mut impl mp_render::AsyncGpuBackend,
     ) -> Result<mp_render_2d::Texture2D, String> {
         let bytes = self.read_image()?;
-        mp_render_2d::Texture2D::from_rgba8_async(
+        mp_render_2d::Texture2D::from_rgba8_with_filter_async(
             backend,
             self.width,
             self.height,
             &bytes,
             self.srgb,
+            self.filter,
             self.label(),
         )
         .await
@@ -155,6 +158,10 @@ impl GameApp {
     /// Enumerate active and frozen images using the metadata that produced the quads.
     pub fn texture_uploads(&self) -> impl Iterator<Item = TextureUpload<'_>> {
         let atlases = self.atlases.iter().map(|(key, a)| {
+            let filter = match a.meta.filter {
+                mp_schema::assets::AtlasFilter::Linear => mp_render::FilterMode::Linear,
+                mp_schema::assets::AtlasFilter::Nearest => mp_render::FilterMode::Nearest,
+            };
             (
                 key,
                 a.texture_slot_id,
@@ -162,6 +169,7 @@ impl GameApp {
                 a.meta.width,
                 a.meta.height,
                 true,
+                filter,
             )
         });
         let fonts = self.fonts.iter().map(|(key, f)| {
@@ -172,11 +180,12 @@ impl GameApp {
                 f.meta.width,
                 f.meta.height,
                 false,
+                mp_render::FilterMode::Linear,
             )
         });
         atlases
             .chain(fonts)
-            .filter_map(move |(key, slot, image, width, height, srgb)| {
+            .filter_map(move |(key, slot, image, width, height, srgb, filter)| {
                 Some(TextureUpload {
                     slot,
                     generation: self.texture_slots.occupied[&slot],
@@ -186,6 +195,7 @@ impl GameApp {
                     width,
                     height,
                     srgb,
+                    filter,
                 })
             })
     }

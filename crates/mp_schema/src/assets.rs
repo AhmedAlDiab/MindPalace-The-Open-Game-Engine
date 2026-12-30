@@ -58,6 +58,21 @@ impl AtlasFrame {
     }
 }
 
+/// Texture sampling filter mode recorded on `.atlas.json` metadata.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AtlasFilter {
+    /// Bilinear filtering (default).
+    #[default]
+    Linear,
+    /// Nearest-neighbor filtering for pixel-perfect sprites.
+    Nearest,
+}
+
+fn is_default_atlas_filter(filter: &AtlasFilter) -> bool {
+    *filter == AtlasFilter::Linear
+}
+
 /// Metadata for an `.atlas.json` file.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -72,6 +87,10 @@ pub struct AtlasMeta {
     pub width: u32,
     /// Height.
     pub height: u32,
+    /// Texture sampling filter (`"linear"` by default, `"nearest"` for pixel art).
+    #[serde(default, skip_serializing_if = "is_default_atlas_filter")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub filter: AtlasFilter,
     #[serde(default)]
     /// Frames.
     pub frames: BTreeMap<String, AtlasFrame>,
@@ -84,6 +103,7 @@ impl Default for AtlasMeta {
             image: String::new(),
             width: 0,
             height: 0,
+            filter: AtlasFilter::Linear,
             frames: BTreeMap::new(),
         }
     }
@@ -171,10 +191,22 @@ mod tests {
             width: 64,
             height: 64,
             frames,
+            filter: Default::default(),
         };
         let json = serde_json::to_string(&meta).unwrap();
+        assert!(!json.contains("\"filter\""));
         let parsed: AtlasMeta = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, meta);
+        assert_eq!(parsed.filter, AtlasFilter::Linear);
+
+        let nearest = AtlasMeta {
+            filter: AtlasFilter::Nearest,
+            ..meta
+        };
+        let njson = serde_json::to_string(&nearest).unwrap();
+        assert!(njson.contains("\"filter\":\"nearest\""));
+        let nparsed: AtlasMeta = serde_json::from_str(&njson).unwrap();
+        assert_eq!(nparsed.filter, AtlasFilter::Nearest);
     }
 
     #[test]

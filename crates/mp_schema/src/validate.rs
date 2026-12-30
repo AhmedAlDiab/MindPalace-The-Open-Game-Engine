@@ -218,6 +218,7 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
     } else {
         let mut seen_ids = std::collections::BTreeSet::new();
         let mut seen_camera = false;
+        let mut seen_camera_3d = false;
         for (index, entity) in scene.root_entities.iter().enumerate() {
             let base = format!("$.root_entities[{index}]");
             if entity.components.camera_2d.is_some() && std::mem::replace(&mut seen_camera, true) {
@@ -226,6 +227,15 @@ pub fn validate_scene_semantics(file: &str, scene: &Scene, report: &mut Validati
                     format!("{base}.components.Camera2D"),
                     "DUPLICATE_CAMERA",
                     "at most one Camera2D is allowed",
+                );
+            }
+            if entity.components.camera_3d.is_some() && std::mem::replace(&mut seen_camera_3d, true)
+            {
+                report.error(
+                    file,
+                    format!("{base}.components.Camera3D"),
+                    "DUPLICATE_CAMERA",
+                    "at most one Camera3D is allowed",
                 );
             }
             if entity.id == Some(u64::MAX) {
@@ -284,6 +294,9 @@ pub(crate) fn validate_entity(
         collider,
         tilemap: tm,
         material_2d,
+        mesh_3d,
+        camera_3d,
+        custom,
         ..
     } = &entity.components;
 
@@ -333,6 +346,25 @@ pub(crate) fn validate_entity(
             mat,
             report,
         );
+    }
+    if let Some(mesh) = mesh_3d {
+        crate::hybrid_3d::validate_mesh_3d(
+            file,
+            &format!("{base}.components.Mesh3D"),
+            mesh,
+            report,
+        );
+    }
+    if let Some(cam) = camera_3d {
+        crate::hybrid_3d::validate_camera_3d(
+            file,
+            &format!("{base}.components.Camera3D"),
+            cam,
+            report,
+        );
+    }
+    if let Some(custom) = custom {
+        crate::custom::validate_custom(file, &format!("{base}.components.Custom"), custom, report);
     }
 }
 
@@ -671,7 +703,7 @@ fn validate_text(file: &str, base: &str, text: &TextMsdf, report: &mut Validatio
             "font path must be a safe relative path",
         );
     }
-    if text.text.is_empty() {
+    if text.text.is_empty() && !text.dynamic {
         report.warning(
             file,
             format!("{base}.text"),
@@ -703,13 +735,13 @@ fn validate_text(file: &str, base: &str, text: &TextMsdf, report: &mut Validatio
     }
 }
 
-fn check_finite(file: &str, path: &str, value: f32, report: &mut ValidationReport) {
+pub(crate) fn check_finite(file: &str, path: &str, value: f32, report: &mut ValidationReport) {
     if !value.is_finite() {
         report.error(file, path, "NON_FINITE", "value must be finite");
     }
 }
 
-fn check_color(file: &str, path: &str, color: &[f32; 4], report: &mut ValidationReport) {
+pub(crate) fn check_color(file: &str, path: &str, color: &[f32; 4], report: &mut ValidationReport) {
     for (index, channel) in color.iter().enumerate() {
         if !channel.is_finite() || !(0.0..=1.0).contains(channel) {
             report.error(
@@ -1056,6 +1088,36 @@ fn validate_scene_with_warnings_surfaces_zero_scale_and_empty_text() {
 }
 
 #[test]
+fn dynamic_empty_text_suppresses_empty_text_warning_and_shape_default_is_sane() {
+    let shape = ShapeSdf::default();
+    assert_eq!(shape.shape, ShapeKind::RoundedRect);
+    assert_eq!(shape.size, [32.0, 32.0]);
+    assert_eq!(shape.fill, [1.0, 1.0, 1.0, 1.0]);
+    assert_eq!(shape.border_width, 0.0);
+    assert_eq!(shape.clip_rect, None);
+
+    let json = r#"{
+        "version": 1,
+        "name": "dyn_text",
+        "canvas": { "width": 320, "height": 240 },
+        "root_entities": [
+            {
+                "id": 1,
+                "components": {
+                    "Transform": { "x": 10, "y": 10 },
+                    "TextMsdf": { "font": "fonts/main.msdf.json", "text": "", "dynamic": true }
+                }
+            }
+        ]
+    }"#;
+    let (_scene, warnings) = validate_scene_with_warnings("dyn.scene.json", json).unwrap();
+    assert!(
+        !warnings.iter().any(|w| w.code == "EMPTY_TEXT"),
+        "expected dynamic=true to suppress EMPTY_TEXT: {warnings:?}"
+    );
+}
+
+#[test]
 fn too_many_entities_still_runs_structural_checks() {
     let mut scene: Scene = serde_json::from_str(
         r#"{"version":1,"name":"big","canvas":{"width":10,"height":10},"root_entities":[]}"#,
@@ -1115,4 +1177,28 @@ fn unsafe_2d_asset_paths_rejected_while_sibling_assets_allowed() {
         .filter(|e| e.code == "UNSAFE_PATH")
         .count();
     assert_eq!(unsafe_count, 5, "{:?}", report.errors);
+}
+
+#[test]
+fn ellipse_allows_non_uniform_size_while_circle_requires_square() {
+    let ellipse_scene = r#"{
+        "version": 1,
+        "name": "ellipse_ok",
+        "canvas": { "width": 320, "height": 240 },
+        "root_entities": [
+            { "id": 1, "components": { "ShapeSdf": { "shape": "ellipse", "size": [200, 60] } } }
+        ]
+    }"#;
+    assert!(validate_scene("ellipse.json", ellipse_scene).is_ok());
+
+    let circle_scene = r#"{
+        "version": 1,
+        "name": "circle_bad",
+        "canvas": { "width": 320, "height": 240 },
+        "root_entities": [
+            { "id": 1, "components": { "ShapeSdf": { "shape": "circle", "size": [200, 60] } } }
+        ]
+    }"#;
+    let err = validate_scene("circle.json", circle_scene).unwrap_err();
+    assert!(err.errors.iter().any(|e| e.code == "CIRCLE_NOT_SQUARE"));
 }

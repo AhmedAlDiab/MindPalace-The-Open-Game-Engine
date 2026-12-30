@@ -779,14 +779,14 @@ jobs:
           };
 
           const cases = [
-            { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "auto", expectedBackend: ["webgpu", "webgl"], tap: false },
+            { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "auto", expectedBackend: ["webgpu", "webgl2"], tap: false },
             { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: false },
-            { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "webgl2", expectedBackend: "webgl", tap: false },
-            { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "auto", expectedBackend: ["webgpu", "webgl"], tap: false },
+            { name: "m2_arcade", src: path.resolve("examples", "m2_arcade", "dist", "web"), backend: "webgl2", expectedBackend: "webgl2", tap: false },
+            { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "auto", expectedBackend: ["webgpu", "webgl2"], tap: false },
             { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: false },
-            { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "webgl2", expectedBackend: "webgl", tap: false },
+            { name: "m4_hybrid_3d", src: path.resolve("examples", "m4_hybrid_3d", "dist", "web"), backend: "webgl2", expectedBackend: "webgl2", tap: false },
             { name: "luau_web_smoke", src: path.join(process.env.RUNNER_TEMP, "luau_web_smoke", "dist", "web"), backend: "webgpu", expectedBackend: "webgpu", tap: true },
-            { name: "luau_web_smoke", src: path.join(process.env.RUNNER_TEMP, "luau_web_smoke", "dist", "web"), backend: "webgl2", expectedBackend: "webgl", tap: true },
+            { name: "luau_web_smoke", src: path.join(process.env.RUNNER_TEMP, "luau_web_smoke", "dist", "web"), backend: "webgl2", expectedBackend: "webgl2", tap: true },
           ];
 
           const tmpRoot = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, "mp-smoke-"));

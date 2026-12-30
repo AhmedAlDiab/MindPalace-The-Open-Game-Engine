@@ -30,6 +30,7 @@ pub use mp_core::geom::{
     slice_polygon_halfplane, sweep_circle_aabb, sweep_circle_circle, sweep_circle_segment,
     triangulate_ear_clip,
 };
+pub use mp_core::serde_array;
 pub use mp_core::{
     Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, Spring1d, Spring2d,
     SpringConfig, SpringError, StableId, Vec2, raycast_aabb, raycast_circle,
@@ -50,44 +51,67 @@ pub use mp_platform::{
     PlatformEvent, SafeAreaInsets, UiCommand, decode_ad_event,
 };
 pub use mp_schema::{
-    Collider2d, ColliderShape2d, Material2d, Parent, ScreenSpace, ShapeKind, ShapeSdf, TextAlign,
-    TextMsdf, TileDef, Tilemap, Transform, Visible,
+    Camera3DComponent, Collider2d, ColliderShape2d, CustomData, Material2d, Mesh3D, NineSlice,
+    Parent, Primitive3D, ScreenSpace, ShapeKind, ShapeSdf, SpriteOptions, SpriteRenderer,
+    TextAlign, TextMsdf, TileDef, Tilemap, Transform, Visible,
 };
 
+pub use crate::action_map::{
+    ActionMap, InputBinding, MAX_ACTION_NAME_BYTES, MAX_ACTIONS, MAX_BINDINGS_PER_ACTION,
+};
 pub use crate::anim_sm::{
     AnimEvent, AnimHandle, AnimSmPool, AnimState, AnimStateMachine, FrameMarker,
 };
 pub use crate::camera::{CameraBounds, CameraFollow, CameraRig, CameraShakeConfig};
+pub use crate::canvas_space::CanvasSpace;
 pub use crate::collision::{
     BouncePoint, CollisionWorld, EntityRayHit, EntitySweepHit, OverlapPair, SeparationConfig,
     WaypointFlowConfig, lane_flow_steering,
 };
+pub use crate::feel::{GameFeelConfig, HitFlash, Knockback, SquashSpring};
 pub use crate::flipbook::FlipbookPool;
 pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
+pub use crate::game_phase::{GamePhase, GamePhaseState};
+pub use crate::gamepad::{GamepadAxis, GamepadButton, GamepadState, MAX_GAMEPADS};
+pub use crate::gameplay_helpers::{CooldownTimer, PathFollower};
+pub use crate::grid::procgen::{
+    BLOB47_COUNT, blob47_mask, blob47_tile_index, fbm_2d, hash_grid_2d, value_noise_2d,
+};
 pub use crate::grid::{
-    CardinalDir, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch, HexCoord,
-    HexGrid, HexOrientation, IsoGrid, NeighborEdge, OccupancyBoard, Polyomino, Pulse, PulseRouter,
-    SquareGrid, astar_path, bfs_path, build_door_graph, connected_components, edge_matches,
-    flood_fill, iso_extruded_pos, iso_sort_key, iso_z_layer,
+    CardinalDir, DropShadow, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch,
+    HexCoord, HexGrid, HexOrientation, IsoGrid, IsoProjection, NeighborEdge, OccupancyBoard,
+    Polyomino, Pulse, PulseRouter, SquareGrid, astar_path, bfs_path, build_door_graph,
+    connected_components, drop_shadow_for_height, edge_matches, flood_fill, for_each_in_radius,
+    for_each_in_square, iso_depth_key, iso_extruded_pos, iso_sort_key, iso_z_layer,
 };
 pub use crate::keyboard::{KeyboardState, MAX_KEY_LEN, MAX_KEYS};
+pub use crate::locale::{PluralCategory, StringTable, plural_category, pseudolocalize};
 pub use crate::motion::MotionError;
 pub use crate::overlay::{MAX_OVERLAY_BYTES, OverlayState};
 pub use crate::particles::{EmitterSpec, ParticlePool};
+pub use crate::physics_bridge::{Physics2dBridge, SceneColliderDesc};
+pub use crate::platformer::{MovingPlatform, PlatformerFeel};
+pub use crate::pointer_look::PointerLookState;
+pub use crate::pointer_owner::{MAX_POINTER_SLOTS, PointerOwnership};
 pub use crate::save::{
     MAX_MIGRATION_HOPS, MigrationError, MigrationFn, MigrationStep, MigrationTable,
 };
 pub use crate::storage::{SaveError, VersionedSave};
 pub use crate::tilemap::{TileHit, TileRayHit};
 pub use crate::tilemap_grid::TilemapGrid;
+pub use crate::tilemap_ops::y_sort_depth;
 pub use crate::timeline::{TimelineHandle, TimelinePool, TweenSpec, TweenTimeline};
 pub use crate::transition::{SceneTransition, TransitionEvent, TransitionKind};
 pub use crate::tween::{TweenPool, TweenProperty};
+pub use crate::tween_pool::{Tween, TweenLoop, TweenPool as ScalarTweenPool};
 pub use crate::ui::{
     ModalStack, Spotlight, ToastQueue, UiMutations, UiTheme, UiTree, WidgetEvent, WidgetEventSink,
     ui_tree_for,
 };
-pub use crate::{FixedStage, GameApp, GamePlugin, RenderStage, TouchEvent, TouchPhase};
+pub use crate::{
+    EntityGroup, FixedStage, GameApp, GamePlugin, PRIMARY_POINTER_ID, PlaytestHint, RenderStage,
+    RenderStageFuture, TouchEvent, TouchPhase,
+};
 pub use crate::{GestureConfig, GestureEvent, GestureKind, SwipeDir4, SwipeDir8};
 pub use crate::{LevelFailure, LevelSolveOutcome, LevelSpec};
 pub use crate::{StrokeConfig, StrokeEvent, SweepShape, SweepTarget};

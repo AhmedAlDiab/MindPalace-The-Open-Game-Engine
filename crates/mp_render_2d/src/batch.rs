@@ -184,6 +184,7 @@ fn stable_sort(instances: &mut [QuadInstance], scratch: &mut Vec<QuadInstance>) 
 fn compare(a: &QuadInstance, b: &QuadInstance) -> std::cmp::Ordering {
     a.z_layer()
         .total_cmp(&b.z_layer())
+        .then_with(|| a.depth_hint().cmp(&b.depth_hint()))
         .then_with(|| a.atlas_id().cmp(&b.atlas_id()))
         .then_with(|| a.mode().cmp(&b.mode()))
         .then_with(|| a.blend_mode().cmp(&b.blend_mode()))
@@ -273,5 +274,19 @@ mod tests {
         batch.sort();
         assert_eq!(batch.instances()[0].mode(), QUAD_MODE_NINE_SLICE);
         assert_eq!(batch.instances()[1].mode(), QUAD_MODE_SDF);
+    }
+
+    #[test]
+    fn depth_hint_interleaves_atlases_and_additive_routes_blend() {
+        let mut a = sprite(2, 0.0).with_depth_hint(-5);
+        a.set_blend_mode(BlendMode2D::Additive);
+        let b = sprite(1, 0.0).with_depth_hint(10);
+        let mut batch = QuadBatch::new();
+        batch.push(b);
+        batch.push(a);
+        batch.sort();
+        assert_eq!(batch.instances()[0].atlas_id(), 2);
+        assert_eq!(batch.instances()[0].blend_mode(), BlendMode2D::Additive);
+        assert_eq!(batch.instances()[1].atlas_id(), 1);
     }
 }

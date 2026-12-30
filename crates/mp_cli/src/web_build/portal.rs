@@ -8,6 +8,8 @@ use super::error::{ErrorClass, Failure};
 pub(crate) const POKI_SDK_URL: &str = "https://game-cdn.poki.com/scripts/v2/poki-sdk.js";
 /// Official CrazyGames v3 SDK script URL.
 pub(crate) const CRAZYGAMES_SDK_URL: &str = "https://sdk.crazygames.com/crazygames-sdk-v3.js";
+/// Official YouTube Playables SDK script URL.
+pub(crate) const YOUTUBE_SDK_URL: &str = "https://www.youtube.com/game_api/v1";
 
 /// Supported web portal packaging targets for `mp build web`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -22,9 +24,60 @@ pub(crate) enum PortalTarget {
     /// CrazyGames SDK v3 packaging with offline-safe no-op fallback.
     #[value(name = "crazygames")]
     CrazyGames,
+    /// YouTube Playables SDK packaging with offline-safe no-op fallback (15 MiB ceiling).
+    #[value(name = "youtube")]
+    YouTube,
 }
 
+/// Maximum file count allowed in any portal submission bundle.
+pub(crate) const MAX_PORTAL_FILES: usize = 1_500;
+/// Maximum initial bundle size in bytes for CrazyGames submissions (20 MB).
+pub(crate) const MAX_CRAZYGAMES_BYTES: u64 = 20_000_000;
+/// Maximum initial bundle size in bytes for Poki submissions (20 MB).
+pub(crate) const MAX_POKI_BYTES: u64 = 20_000_000;
+/// Maximum initial bundle size in bytes for itch.io submissions (500 MB).
+pub(crate) const MAX_ITCH_BYTES: u64 = 500_000_000;
+/// Maximum initial bundle size in bytes for YouTube Playables submissions (15 MiB).
+pub(crate) const MAX_YOUTUBE_BYTES: u64 = 15 * 1024 * 1024;
+
 impl PortalTarget {
+    /// Fail-closed preflight check for portal file-count and bundle-size limits.
+    pub(crate) fn verify_submission_limits(
+        self,
+        file_count: usize,
+        total_bytes: u64,
+    ) -> Result<(), Failure> {
+        if self == Self::None {
+            return Ok(());
+        }
+        if file_count > MAX_PORTAL_FILES {
+            return Err(Failure::new(
+                ErrorClass::Publish,
+                format!(
+                    "bundle for --portal {} exceeds file limit: {file_count} files > {MAX_PORTAL_FILES}",
+                    self.as_str()
+                ),
+            ));
+        }
+        let max_bytes = match self {
+            Self::None => return Ok(()),
+            Self::Itch => MAX_ITCH_BYTES,
+            Self::Poki => MAX_POKI_BYTES,
+            Self::CrazyGames => MAX_CRAZYGAMES_BYTES,
+            Self::YouTube => MAX_YOUTUBE_BYTES,
+        };
+        if total_bytes > max_bytes {
+            return Err(Failure::new(
+                ErrorClass::Publish,
+                format!(
+                    "bundle for --portal {} exceeds size limit: {total_bytes} B > {max_bytes} B",
+                    self.as_str()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Canonical lowercase CLI/JSON identifier.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -32,12 +85,13 @@ impl PortalTarget {
             Self::Itch => "itch",
             Self::Poki => "poki",
             Self::CrazyGames => "crazygames",
+            Self::YouTube => "youtube",
         }
     }
 
     /// Returns `true` if this target references an external portal SDK script.
     pub(crate) fn requires_external_sdk(self) -> bool {
-        matches!(self, Self::Poki | Self::CrazyGames)
+        matches!(self, Self::Poki | Self::CrazyGames | Self::YouTube)
     }
 
     /// Declared external SDK `<script>` URLs for this target (empty for `none`/`itch`).
@@ -46,6 +100,7 @@ impl PortalTarget {
             Self::None | Self::Itch => &[],
             Self::Poki => &[POKI_SDK_URL],
             Self::CrazyGames => &[CRAZYGAMES_SDK_URL],
+            Self::YouTube => &[YOUTUBE_SDK_URL],
         }
     }
 
@@ -70,6 +125,7 @@ impl PortalTarget {
             Self::Itch => Some(ITCH_BRIDGE_JS),
             Self::Poki => Some(POKI_BRIDGE_JS),
             Self::CrazyGames => Some(CRAZYGAMES_BRIDGE_JS),
+            Self::YouTube => Some(YOUTUBE_BRIDGE_JS),
         }
     }
 
@@ -88,7 +144,8 @@ impl PortalTarget {
     /// Verify that generated HTML/JS only contains allowlisted external URLs for `self`.
     pub(crate) fn verify_external_urls(self, content: &str) -> Result<(), Failure> {
         let allow = self.external_sdk_scripts();
-        let mut rest = content;
+        let cleaned = super::url_scan::strip_html_comments_and_script_comments(content);
+        let mut rest = cleaned.as_str();
         while let Some(idx) = rest.find("http://").or_else(|| rest.find("https://")) {
             let candidate = &rest[idx..];
             let end = candidate
@@ -161,3 +218,22 @@ const CRAZYGAMES_BRIDGE_JS: &str = r#"(function () {
   };
 })();
 "#;
+
+const YOUTUBE_BRIDGE_JS: &str = r#"(function () {
+  "use strict";
+  function sdk() { return window.ytgame || null; }
+  window.MPPortal = {
+    name: "youtube",
+    init: function () { var s = sdk(); if (s && s.game && s.game.firstFrameReady) s.game.firstFrameReady(); if (s && s.game && s.game.gameReady) s.game.gameReady(); return Promise.resolve(); },
+    gameplayStart: function () {},
+    gameplayStop: function () {},
+    happyTime: function () {},
+    commercialBreak: function () { return Promise.resolve(); },
+    rewardedBreak: function () { return Promise.resolve(false); }
+  };
+})();
+"#;
+
+#[cfg(test)]
+#[path = "portal_tests.rs"]
+mod tests;

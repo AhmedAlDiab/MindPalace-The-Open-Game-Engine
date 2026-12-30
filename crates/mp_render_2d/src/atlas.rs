@@ -32,7 +32,7 @@ pub struct Texture2D {
 }
 
 impl Texture2D {
-    /// Upload tightly packed RGBA8 pixels.
+    /// Upload tightly packed RGBA8 pixels with linear filtering.
     ///
     /// `srgb` is true for colour art and false for data textures such as MSDF
     /// distance fields, where the stored bytes are not colours.
@@ -45,18 +45,64 @@ impl Texture2D {
         srgb: bool,
         label: &str,
     ) -> Result<Self, AssetError> {
-        pollster::block_on(Self::from_rgba8_async(
-            backend, width, height, rgba, srgb, label,
+        Self::from_rgba8_with_filter(
+            backend,
+            width,
+            height,
+            rgba,
+            srgb,
+            FilterMode::Linear,
+            label,
+        )
+    }
+
+    /// Upload tightly packed RGBA8 pixels with an explicit [`FilterMode`].
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_rgba8_with_filter(
+        backend: &mut impl AsyncGpuBackend,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        srgb: bool,
+        filter: FilterMode,
+        label: &str,
+    ) -> Result<Self, AssetError> {
+        pollster::block_on(Self::from_rgba8_with_filter_async(
+            backend, width, height, rgba, srgb, filter, label,
         ))
     }
 
-    /// Upload tightly packed RGBA8 and await validation of the full upload.
+    /// Upload tightly packed RGBA8 with linear filtering and await validation.
     pub async fn from_rgba8_async(
         backend: &mut impl AsyncGpuBackend,
         width: u32,
         height: u32,
         rgba: &[u8],
         srgb: bool,
+        label: &str,
+    ) -> Result<Self, AssetError> {
+        Self::from_rgba8_with_filter_async(
+            backend,
+            width,
+            height,
+            rgba,
+            srgb,
+            FilterMode::Linear,
+            label,
+        )
+        .await
+    }
+
+    /// Upload tightly packed RGBA8 with an explicit [`FilterMode`] and await validation.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn from_rgba8_with_filter_async(
+        backend: &mut impl AsyncGpuBackend,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        srgb: bool,
+        filter: FilterMode,
         label: &str,
     ) -> Result<Self, AssetError> {
         if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
@@ -99,8 +145,8 @@ impl Texture2D {
                 label: "mp-texture-sampler",
                 address_u: AddressMode::ClampToEdge,
                 address_v: AddressMode::ClampToEdge,
-                mag_filter: FilterMode::Linear,
-                min_filter: FilterMode::Linear,
+                mag_filter: filter,
+                min_filter: filter,
                 compare: None,
             })
             .map_err(|e| {
@@ -130,6 +176,45 @@ impl Texture2D {
     /// Upload the white texture reserved for untextured quads.
     pub async fn white_async(backend: &mut impl AsyncGpuBackend) -> Result<Self, AssetError> {
         Self::from_rgba8_async(backend, 1, 1, &[255, 255, 255, 255], false, "mp-white").await
+    }
+
+    /// Synchronous 1x1 white texture upload for native object-safe `&mut dyn GpuBackend` callers.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn white_sync(backend: &mut dyn GpuBackend) -> Result<Self, AssetError> {
+        let rgba: &[u8] = &[255, 255, 255, 255];
+        let id = backend
+            .create_texture(&TextureDesc {
+                label: "mp-white",
+                width: 1,
+                height: 1,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
+                sample_count: 1,
+            })
+            .map_err(|e| AssetError::Texture(e.to_string()))?;
+        if let Err(error) = backend.write_texture(id, 1, 1, rgba) {
+            backend.destroy_texture(id);
+            return Err(AssetError::Texture(error.to_string()));
+        }
+        let sampler = backend
+            .create_sampler(&SamplerDesc {
+                label: "mp-texture-sampler",
+                address_u: AddressMode::ClampToEdge,
+                address_v: AddressMode::ClampToEdge,
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+                compare: None,
+            })
+            .map_err(|e| {
+                backend.destroy_texture(id);
+                AssetError::Texture(e.to_string())
+            })?;
+        Ok(Self {
+            id,
+            sampler,
+            width: 1,
+            height: 1,
+        })
     }
 }
 
@@ -209,9 +294,20 @@ impl Atlas {
         meta: AtlasMeta,
         bytes: &[u8],
     ) -> Result<Self, AssetError> {
-        let texture =
-            Texture2D::from_rgba8_async(backend, meta.width, meta.height, bytes, true, "mp-atlas")
-                .await?;
+        let filter = match meta.filter {
+            mp_schema::assets::AtlasFilter::Linear => FilterMode::Linear,
+            mp_schema::assets::AtlasFilter::Nearest => FilterMode::Nearest,
+        };
+        let texture = Texture2D::from_rgba8_with_filter_async(
+            backend,
+            meta.width,
+            meta.height,
+            bytes,
+            true,
+            filter,
+            "mp-atlas",
+        )
+        .await?;
         Ok(Self { meta, texture })
     }
 
@@ -304,6 +400,7 @@ mod tests {
             image: "ui.rgba".to_owned(),
             width: 200,
             height: 100,
+            filter: Default::default(),
             frames,
         }
     }

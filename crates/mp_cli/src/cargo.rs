@@ -28,6 +28,77 @@ fn map_exit_code(code: Option<i32>) -> u8 {
     }
 }
 
+/// Run a prebuilt host runner binary directly without invoking `cargo build`.
+///
+/// Fails with [`CliError::toolchain`] (exit 4) when the binary is not yet built.
+pub fn run_no_build(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: &[String],
+    json: bool,
+) -> Result<u8, CliError> {
+    let bin = find_prebuilt_bin(root, package).ok_or_else(|| {
+        CliError::toolchain("host binary not built yet; run without --no-build first")
+    })?;
+    let mut cmd = CargoCommand::new(&bin);
+    cmd.current_dir(root).arg(command).args(args);
+    let _run_dir = crate::headless_env::HeadlessRunDir::create().ok();
+    if let Some(dir) = _run_dir.as_ref() {
+        dir.apply_env(&mut cmd);
+    }
+    let launch = |error: std::io::Error| {
+        CliError::toolchain(format!("could not launch {}: {error}", bin.display()))
+    };
+    if !json {
+        let status = cmd.status().map_err(launch)?;
+        return Ok(map_exit_code(status.code()));
+    }
+    let output = cmd.output().map_err(launch)?;
+    let code = map_exit_code(output.status.code());
+    let Some(report) = valid_report(&output.stdout) else {
+        forward(&[], &output.stderr);
+        let code = if code == 0 { EXIT_TOOLCHAIN } else { code };
+        return Err(CliError {
+            code,
+            message: format!(
+                "{} exited {} (mapped to exit {code}) without writing a JSON report containing exactly one object{}",
+                bin.display(),
+                output
+                    .status
+                    .code()
+                    .map_or_else(|| "without status".to_owned(), |raw| raw.to_string()),
+                stderr_excerpt(&output.stderr, root),
+            ),
+            report: None,
+            json_emitted: false,
+        });
+    };
+    if crate::manifest::defaults_used() {
+        crate::print_json_with(&report, args.iter().any(|arg| arg == "--verbose"));
+        forward(&[], &output.stderr);
+    } else {
+        forward(&output.stdout, &output.stderr);
+    }
+    Ok(code)
+}
+
+fn find_prebuilt_bin(root: &Path, package: &str) -> Option<std::path::PathBuf> {
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let exe_suffix = std::env::consts::EXE_SUFFIX;
+    for profile in ["debug", "release"] {
+        let candidate = target_dir
+            .join(profile)
+            .join(format!("{package}{exe_suffix}"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Run `cargo run --quiet --package <package> -- <command> <args>` in `root`.
 ///
 /// Returns the mapped exit code. When the child failed without printing an
@@ -242,5 +313,17 @@ mod tests {
                 "{code:?} must not leak an undocumented exit status"
             );
         }
+    }
+
+    #[test]
+    fn no_build_missing_binary_returns_exit_4_with_guidance() {
+        let dir = std::env::temp_dir().join(format!("mp-no-build-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = run_no_build(&dir, "nonexistent-mp-runner-bin", "sim", &[], false)
+            .expect_err("missing prebuilt binary must fail");
+        assert_eq!(err.code, EXIT_TOOLCHAIN);
+        assert!(err.message.contains("host binary not built yet"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

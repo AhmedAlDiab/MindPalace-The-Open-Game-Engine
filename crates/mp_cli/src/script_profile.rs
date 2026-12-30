@@ -115,13 +115,17 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
     let mut replay = Replay::new(&mut app, input_script);
     let mut samples = Vec::with_capacity(opts.ticks as usize);
     let mut script_errors = 0u64;
+    let mut first_error: Option<(u64, String)> = app.script_error().map(|msg| (0, msg.to_owned()));
     let mut peak = 0u32;
     let mut peak_tick = 1u64;
 
     for tick in 1..=opts.ticks {
         replay.step(&mut app);
-        if app.script_error().is_some() {
+        if let Some(err) = app.script_error() {
             script_errors += 1;
+            if first_error.is_none() {
+                first_error = Some((tick, err.to_owned()));
+            }
         }
         let ins = app.last_tick_script_instructions();
         if ins > peak {
@@ -164,6 +168,10 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
         "peak_tick": peak_tick,
         "watchdog_headroom_pct": headroom_pct,
         "script_errors": script_errors,
+        "first_error": first_error.as_ref().map(|(tick, message)| json!({
+            "tick": tick,
+            "message": message,
+        })),
         "dropped_commands": 0,
         "state_hash": state_hash,
         "over_budget": over_budget,
@@ -196,6 +204,9 @@ pub fn run(opts: ScriptProfileOptions) -> Result<u8, CliError> {
             state_hash,
             over_budget
         );
+        if let Some((tick, message)) = &first_error {
+            println!("first_error (tick {tick}): {message}");
+        }
     }
 
     if over_budget {

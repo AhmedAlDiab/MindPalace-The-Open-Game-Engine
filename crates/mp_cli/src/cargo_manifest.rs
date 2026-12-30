@@ -18,6 +18,8 @@ pub(crate) struct CargoManifest {
     deps: Dependencies,
     #[serde(default)]
     target: BTreeMap<String, Dependencies>,
+    #[serde(default)]
+    profile: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +35,8 @@ pub(crate) struct Workspace {
 
 #[derive(Default, Deserialize)]
 struct Library {
+    #[serde(default)]
+    name: Option<String>,
     #[serde(default, rename = "crate-type")]
     crate_types: Vec<String>,
 }
@@ -74,6 +78,17 @@ impl CargoManifest {
         self.lib.crate_types.iter().any(|kind| kind == "cdylib")
     }
 
+    pub fn lib_name(&self) -> Option<String> {
+        self.lib
+            .name
+            .clone()
+            .or_else(|| self.package.as_ref().map(|p| p.name.replace('-', "_")))
+    }
+
+    pub fn has_web_profile(&self) -> bool {
+        self.profile.contains_key("web")
+    }
+
     pub fn runner_package(&self) -> Option<&str> {
         let name = &self.package.as_ref()?.name;
         let has_runner =
@@ -103,5 +118,13 @@ mod tests {
         let text = "[package]\nname = 'game'\n[[bin]]\nname = 'host'\n[dependencies]\nmp_runner = { package = 'mindpalace-runner', path = 'x' }\n";
         let manifest: CargoManifest = toml::from_str(text).unwrap();
         assert_eq!(manifest.runner_package(), Some("game"));
+    }
+
+    #[test]
+    fn accepts_cdylib_with_rlib_and_custom_lib_name() {
+        let text = "[package]\nname = 'my-game'\n[lib]\nname = 'custom_game'\ncrate-type = ['cdylib', 'rlib']\n";
+        let manifest: CargoManifest = toml::from_str(text).unwrap();
+        assert!(manifest.is_cdylib());
+        assert_eq!(manifest.lib_name().as_deref(), Some("custom_game"));
     }
 }

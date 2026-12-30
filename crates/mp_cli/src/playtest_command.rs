@@ -14,10 +14,11 @@ use crate::{
     print_json_with, project, run_compiled, sim_date, upload_headless_assets,
 };
 
+mod bounds;
 mod oracle;
 mod snapshot;
 
-use oracle::{step_oracle, tracked_json};
+use oracle::{consumed_input_json, step_oracle, tracked_json};
 
 pub(crate) struct PlaytestOptions<'a> {
     pub path: &'a Path,
@@ -32,6 +33,7 @@ pub(crate) struct PlaytestOptions<'a> {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub json: bool,
+    pub non_spatial: bool,
     pub verbose: bool,
 }
 
@@ -105,16 +107,23 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
     app.set_utc_date_override(Some(date));
     oracle::apply_from(&mut app, opts.from)?;
 
-    let (outcome, stuck_kind, reason, tracked, ui_probe) = step_oracle(
+    let report_data = step_oracle(
         &mut app,
         script,
         opts.ticks,
         stuck_window,
         stuck_threshold_px,
         opts.entity,
+        opts.non_spatial,
     );
     let final_snap = app.snapshot();
-    let non_bg = render_png(&mut app, canvas, (width, height), ui_probe, opts.out)?;
+    let non_bg = render_png(
+        &mut app,
+        canvas,
+        (width, height),
+        report_data.ui_probe,
+        opts.out,
+    )?;
     if non_bg == 0 {
         let msg =
             format!("rendered playtest frame is blank ({width}x{height}, 0 non-background px)");
@@ -134,6 +143,9 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
         return Err(CliError::validation(msg).reported_if(opts.json));
     }
 
+    let outcome = report_data.outcome;
+    let stuck_kind = report_data.stuck_kind;
+    let reason = report_data.reason;
     let failed = matches!(outcome, "lost" | "stuck");
     let mut report = json!({
         "ok": !failed,
@@ -142,6 +154,8 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
         "outcome": outcome,
         "stuck_kind": stuck_kind,
         "reason": reason,
+        "stagnation_reason": report_data.stagnation_reason,
+        "last_consumed_input": consumed_input_json(report_data.last_consumed_input.as_ref()),
         "tick": final_snap.tick,
         "max_ticks": opts.ticks,
         "seed": seed,
@@ -149,7 +163,7 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
         "state_hash": final_snap.state_hash,
         "stuck_window": stuck_window,
         "stuck_threshold_px": stuck_threshold_px,
-        "tracked_entity": tracked_json(tracked.as_ref(), final_snap.tick),
+        "tracked_entity": tracked_json(report_data.tracked.as_ref(), final_snap.tick),
         "out": opts.out.display().to_string(),
         "width": width,
         "height": height,

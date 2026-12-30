@@ -1,14 +1,15 @@
-//! Lean, cache-stable 12-tool MCP schema definitions (`<= 8,192 B`).
+//! Lean, cache-stable 13-tool MCP schema definitions (`<= 8,192 B`).
 
 use serde_json::{Value, json};
 
-/// Sorted names of the 12 domain tools exposed by `mp mcp`.
+/// Sorted names of the 13 domain tools exposed by `mp mcp`.
 pub(crate) fn tool_names() -> Vec<&'static str> {
     vec![
         "mp_budget",
         "mp_check",
         "mp_diff",
         "mp_explain",
+        "mp_graph",
         "mp_perceive",
         "mp_playtest",
         "mp_rewind",
@@ -79,6 +80,28 @@ pub(crate) fn tool_definitions() -> Value {
                 "required": ["code"],
                 "properties": {
                     "code": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "mp_graph",
+            "description": "Query the deterministic project knowledge graph.",
+            "annotations": { "readOnlyHint": true, "destructiveHint": false },
+            "inputSchema": {
+                "type": "object",
+                "required": ["op"],
+                "properties": {
+                    "op": { "type": "string", "enum": ["find", "callers", "callees", "blast", "snippet"] },
+                    "path": { "type": "string" },
+                    "symbol": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "direction": { "type": "string", "enum": ["reverse", "forward"] },
+                    "depth": { "type": "integer" },
+                    "limit": { "type": "integer" },
+                    "max_bytes": { "type": "integer" },
+                    "scope": { "type": "string", "enum": ["src", "all"] },
+                    "exclude_tests": { "type": "boolean" },
+                    "allow_stale": { "type": "boolean" }
                 }
             }
         },

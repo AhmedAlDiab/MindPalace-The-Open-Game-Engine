@@ -24,10 +24,12 @@ pub mod batch;
 pub mod blend;
 mod camera_view;
 mod capsule;
+pub mod drawable_texture;
 pub mod error;
 pub mod font;
 mod font_emit;
 pub mod font_layout;
+mod font_wrap;
 /// Native offscreen rendering and blocking readback.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod headless;
@@ -55,8 +57,11 @@ pub mod ui;
 pub use atlas::{Atlas, Texture2D, frame_uv, nine_slice_insets};
 pub use batch::{DrawRange, QuadBatch};
 pub use blend::BlendMode2D;
+pub use drawable_texture::{DrawableTexture2D, MAX_DRAWABLE_TEXTURE_DIM};
 pub use error::AssetError;
-pub use font::{Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text};
+pub use font::{
+    Font, glyph_for, glyph_uv, layout_text, layout_text_into, measure_text, measure_text_bounds,
+};
 pub use font_emit::layout_text_opts_into;
 pub use font_layout::{TextLayoutMetrics, TextLayoutOptions};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -80,7 +85,8 @@ pub use polygon_pipeline::{POLYGON_SHADER, PolygonPipeline};
 pub use quad::{
     QUAD_FLAG_MSDF_TEXT, QUAD_FLAG_SDF, QUAD_FLAG_SPRITE, QUAD_MODE_MSDF, QUAD_MODE_NINE_SLICE,
     QUAD_MODE_SDF, QUAD_MODE_SPRITE, QUAD_SDF_SHAPE_ARC, QUAD_SDF_SHAPE_BOX,
-    QUAD_SDF_SHAPE_CAPSULE, QUAD_SDF_SHAPE_RING, QuadInstance,
+    QUAD_SDF_SHAPE_CAPSULE, QUAD_SDF_SHAPE_ELLIPSE, QUAD_SDF_SHAPE_HEXAGON, QUAD_SDF_SHAPE_RING,
+    QuadInstance,
 };
 pub use renderer::{Renderer2D, batch_from_slice};
 pub use reveal::RevealMaskPass;

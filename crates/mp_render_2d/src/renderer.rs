@@ -50,13 +50,35 @@ pub struct Renderer2D {
 }
 
 impl Renderer2D {
-    /// Build a renderer for `format`. Slot `0` is a 1x1 white texture.
+    /// Build a renderer for `format` synchronously on native hosts. Slot `0` is a 1x1 white texture.
+    ///
+    /// On browser (`wasm32-unknown-unknown`) targets, use [`Self::new_async`] so WGSL
+    /// compilation and pipeline validation run non-blockingly.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(backend: &mut impl AsyncGpuBackend, format: TextureFormat) -> Result<Self, String> {
         pollster::block_on(Self::new_async(backend, format))
     }
 
-    /// Build and validate a renderer for `format`, including its white slot.
+    /// Synchronous creation for object-safe `&mut dyn GpuBackend` callers on native/headless hosts.
+    ///
+    /// Not compiled on `wasm32-unknown-unknown`, where [`Self::new_async`] is required so
+    /// shader and pipeline validation is never bypassed.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn new_sync(backend: &mut dyn GpuBackend, format: TextureFormat) -> Result<Self, String> {
+        let pipeline = QuadPipeline::new_sync(backend, format, DEFAULT_QUAD_SHADER)?;
+        let white_texture = match Texture2D::white_sync(backend) {
+            Ok(tex) => tex,
+            Err(error) => {
+                pipeline.destroy(backend);
+                return Err(error.to_string());
+            }
+        };
+        Self::finish_create(backend, pipeline, white_texture, format)
+    }
+
+    /// Build and validate a renderer asynchronously for `format`, including its white slot.
+    ///
+    /// Works on all targets including `wasm32-unknown-unknown` with full WGSL validation.
     pub async fn new_async(
         backend: &mut impl AsyncGpuBackend,
         format: TextureFormat,
@@ -69,6 +91,15 @@ impl Renderer2D {
                 return Err(error.to_string());
             }
         };
+        Self::finish_create(backend, pipeline, white_texture, format)
+    }
+
+    fn finish_create(
+        backend: &mut dyn GpuBackend,
+        pipeline: QuadPipeline,
+        white_texture: Texture2D,
+        format: TextureFormat,
+    ) -> Result<Self, String> {
         let viewport_stride = align_up(
             core::mem::size_of::<ViewportUniform>() as u64,
             u64::from(backend.limits().min_uniform_buffer_offset_alignment),
@@ -749,6 +780,18 @@ mod tests {
             old.destroy(&mut backend);
         }
         r.destroy(&mut backend);
+        assert_eq!(backend.live_textures(), 0);
+        assert_eq!(backend.live_bind_groups(), 0);
+        assert_eq!(backend.live_pipelines(), 0);
+    }
+
+    #[test]
+    fn new_sync_works_via_dyn_gpu_backend_and_cleans_up() {
+        let mut backend = HeadlessRecorderBackend::new();
+        let dyn_backend: &mut dyn GpuBackend = &mut backend;
+        let r = Renderer2D::new_sync(dyn_backend, TextureFormat::Rgba8UnormSrgb).unwrap();
+        assert_eq!(r.format(), TextureFormat::Rgba8UnormSrgb);
+        r.destroy(dyn_backend);
         assert_eq!(backend.live_textures(), 0);
         assert_eq!(backend.live_bind_groups(), 0);
         assert_eq!(backend.live_pipelines(), 0);

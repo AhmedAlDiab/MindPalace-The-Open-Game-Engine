@@ -19,14 +19,30 @@ fn mp() -> &'static str {
     env!("CARGO_BIN_EXE_mp")
 }
 
-fn fixture_dir(tag: &str) -> PathBuf {
+struct TempDir(PathBuf);
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fixture_dir(tag: &str) -> TempDir {
     let n = DIRS.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
         "mp-runner-contract-{}-{tag}-{n}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).expect("fixture dir");
-    dir
+    TempDir(dir)
 }
 
 fn write(path: &Path, text: &str) {
@@ -37,7 +53,7 @@ fn write(path: &Path, text: &str) {
 /// A project that `compiled_runner` recognises: nearest `Cargo.toml` with
 /// `[[bin]]` + an `mp_runner` dependency, a scene, and a `mindpalace.toml` so
 /// the upward walk stops inside the fixture.
-fn compiled_project(tag: &str) -> (PathBuf, PathBuf) {
+fn compiled_project(tag: &str) -> (TempDir, PathBuf) {
     let dir = fixture_dir(tag);
     write(
         &dir.join("mindpalace.toml"),
@@ -61,7 +77,7 @@ fn compiled_project(tag: &str) -> (PathBuf, PathBuf) {
     (dir, scene)
 }
 
-fn path_fixture(tag: &str, stub: bool) -> PathBuf {
+fn path_fixture(tag: &str, stub: bool) -> TempDir {
     let dir = fixture_dir(tag);
     if stub {
         std::fs::copy(mp(), fake_exe::exe_path(&dir, "cargo")).expect("copy cargo stub");
@@ -99,7 +115,7 @@ fn stdout_json(output: &Output) -> serde_json::Value {
     })
 }
 
-fn exit_101_cargo_dir(tag: &str) -> PathBuf {
+fn exit_101_cargo_dir(tag: &str) -> TempDir {
     let dir = fixture_dir(tag);
     fake_exe::compile(
         &dir,
@@ -153,7 +169,6 @@ fn bogus_mp_cargo_cannot_override_real_cargo_for_test() {
     );
     assert!(result.status.success(), "{result:?}");
     assert_eq!(stdout_json(&result)["ok"], true);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

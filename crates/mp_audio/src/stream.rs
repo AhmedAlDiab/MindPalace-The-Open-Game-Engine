@@ -152,14 +152,25 @@ impl StreamSink {
     }
 }
 
+enum StreamSource {
+    Ogg(Box<VorbisReader>),
+    Wav {
+        frames: Vec<StereoFrame>,
+        cursor: usize,
+        source_rate: u32,
+        output_rate: u32,
+    },
+}
+
 /// The game-thread side of a streaming decoder.
 pub struct MusicStream {
-    reader: VorbisReader,
+    source: StreamSource,
     /// Decoded packet plus unread tail; reused for every packet.
     packet: Vec<StereoFrame>,
     /// Read cursor into [`Self::packet`]. Survives a full ring.
     src_pos: usize,
     feed: StreamFeed,
+    looping: bool,
     finished: bool,
     pushed: u64,
 }
@@ -176,6 +187,50 @@ impl std::fmt::Debug for MusicStream {
 }
 
 impl MusicStream {
+    /// Opens an in-memory OGG/Vorbis or RIFF/WAVE track writing into `feed`.
+    pub fn from_bytes(bytes: Vec<u8>, feed: impl Into<StreamFeed>) -> Result<Self, OggError> {
+        Self::from_bytes_checked(bytes, feed.into()).map_err(|(error, _feed)| error)
+    }
+
+    /// Opens an in-memory OGG/Vorbis or RIFF/WAVE track using `feed.sample_rate()`.
+    pub fn from_bytes_checked(
+        bytes: Vec<u8>,
+        feed: StreamFeed,
+    ) -> Result<Self, (OggError, StreamFeed)> {
+        let rate = feed.sample_rate();
+        Self::from_bytes_checked_with_rate(bytes, feed, rate)
+    }
+
+    /// Opens an in-memory OGG/Vorbis or RIFF/WAVE track resampling to `output_rate`.
+    pub fn from_bytes_checked_with_rate(
+        bytes: Vec<u8>,
+        feed: StreamFeed,
+        output_rate: u32,
+    ) -> Result<Self, (OggError, StreamFeed)> {
+        if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+            let (frames, source_rate) = match crate::wav::decode_wav_with_rate(&bytes, output_rate)
+            {
+                Ok(decoded) => decoded,
+                Err(err) => return Err((OggError::Decode(err.to_string()), feed)),
+            };
+            return Ok(Self {
+                source: StreamSource::Wav {
+                    frames,
+                    cursor: 0,
+                    source_rate,
+                    output_rate: output_rate.max(1),
+                },
+                packet: Vec::new(),
+                src_pos: 0,
+                feed,
+                looping: false,
+                finished: false,
+                pushed: 0,
+            });
+        }
+        Self::open_ogg_checked_with_rate(bytes, feed, output_rate)
+    }
+
     /// Opens an in-memory OGG/Vorbis track writing into `feed`.
     pub fn open_ogg(bytes: Vec<u8>, feed: impl Into<StreamFeed>) -> Result<Self, OggError> {
         Self::open_ogg_checked(bytes, feed.into()).map_err(|(error, _feed)| error)
@@ -214,50 +269,154 @@ impl MusicStream {
             (f64::from(reader.output_rate()) / f64::from(reader.source_rate().max(1))).ceil();
         let reserve = (scale as usize).max(1) * VorbisReader::max_packet_frames();
         Ok(Self {
-            reader,
+            source: StreamSource::Ogg(Box::new(reader)),
             packet: Vec::with_capacity(reserve),
             src_pos: 0,
             feed,
+            looping: false,
             finished: false,
             pushed: 0,
         })
+    }
+
+    /// Enable or disable seamless looping back to the start of the track at EOF.
+    pub fn set_looping(&mut self, looping: bool) {
+        self.looping = looping;
+    }
+
+    /// Return whether the stream loops back to the start at EOF.
+    pub fn is_looping(&self) -> bool {
+        self.looping
     }
 
     /// Pushes at most `budget` frames into the ring without dropping mid-packet samples.
     pub fn pump(&mut self, budget: usize) -> Result<usize, OggError> {
         let mut written = 0;
         while written < budget {
-            if self.src_pos == self.packet.len() {
-                if self.finished {
-                    break;
+            match &mut self.source {
+                StreamSource::Wav { frames, cursor, .. } => {
+                    if *cursor >= frames.len() {
+                        if self.looping && !frames.is_empty() {
+                            *cursor = 0;
+                            self.finished = false;
+                        } else {
+                            self.finished = true;
+                            break;
+                        }
+                    }
+                    match self.feed.push(frames[*cursor]) {
+                        Ok(()) => {
+                            *cursor += 1;
+                            written += 1;
+                        }
+                        Err(PushError::Full(_)) => break,
+                    }
                 }
-                self.packet.clear();
-                self.src_pos = 0;
-                if self
-                    .reader
-                    .read_packet_limited(&mut self.packet, crate::MAX_CLIP_FRAMES)?
-                    == 0
-                {
-                    self.finished = true;
-                    break;
+                StreamSource::Ogg(reader) => {
+                    if self.src_pos == self.packet.len() {
+                        if self.finished {
+                            break;
+                        }
+                        self.packet.clear();
+                        self.src_pos = 0;
+                        if reader.read_packet_limited(&mut self.packet, crate::MAX_CLIP_FRAMES)?
+                            == 0
+                        {
+                            if self.looping && reader.rewind().is_ok() {
+                                if reader
+                                    .read_packet_limited(&mut self.packet, crate::MAX_CLIP_FRAMES)?
+                                    == 0
+                                {
+                                    self.finished = true;
+                                    break;
+                                }
+                            } else {
+                                self.finished = true;
+                                break;
+                            }
+                        }
+                    }
+                    match self.feed.push(self.packet[self.src_pos]) {
+                        Ok(()) => {
+                            self.src_pos += 1;
+                            written += 1;
+                        }
+                        // Ring full: keep the cursor and resume on the next call.
+                        Err(PushError::Full(_)) => break,
+                    }
                 }
-            }
-            match self.feed.push(self.packet[self.src_pos]) {
-                Ok(()) => {
-                    self.src_pos += 1;
-                    written += 1;
-                }
-                // Ring full: keep the cursor and resume on the next call.
-                Err(PushError::Full(_)) => break,
             }
         }
         self.pushed += written as u64;
         Ok(written)
     }
 
+    /// Seek deterministically to `seconds` from the start of the track.
+    ///
+    /// Returns `false` if `seconds` is non-finite or the underlying stream cannot
+    /// be rewound. Negative values clamp to `0.0`; values past EOF position at EOF.
+    pub fn seek_seconds(&mut self, seconds: f32) -> bool {
+        if !seconds.is_finite() {
+            return false;
+        }
+        let clamped = f64::from(seconds.max(0.0));
+        match &mut self.source {
+            StreamSource::Wav {
+                frames,
+                cursor,
+                output_rate,
+                ..
+            } => {
+                let target = (clamped * f64::from(*output_rate)).round() as usize;
+                let next = target.min(frames.len());
+                *cursor = next;
+                self.finished = next >= frames.len();
+                true
+            }
+            StreamSource::Ogg(reader) => {
+                let target_frames = (clamped * f64::from(reader.output_rate())).round() as u64;
+                if reader.rewind().is_err() {
+                    return false;
+                }
+                self.packet.clear();
+                self.src_pos = 0;
+                self.finished = false;
+                let mut skipped = 0u64;
+                while skipped < target_frames {
+                    self.packet.clear();
+                    let decoded = match reader
+                        .read_packet_limited(&mut self.packet, crate::MAX_CLIP_FRAMES)
+                    {
+                        Ok(n) => n as u64,
+                        Err(_) => {
+                            self.finished = true;
+                            return false;
+                        }
+                    };
+                    if decoded == 0 {
+                        self.finished = true;
+                        self.src_pos = self.packet.len();
+                        return true;
+                    }
+                    if skipped + decoded > target_frames {
+                        self.src_pos = (target_frames - skipped) as usize;
+                        return true;
+                    }
+                    skipped += decoded;
+                }
+                self.packet.clear();
+                self.src_pos = 0;
+                true
+            }
+        }
+    }
+
     /// Whether the decoder has reached end of stream.
     pub fn is_finished(&self) -> bool {
-        self.finished && self.src_pos == self.packet.len()
+        match &self.source {
+            StreamSource::Wav { frames, cursor, .. } => self.finished && *cursor >= frames.len(),
+            StreamSource::Ogg(_) => self.finished && self.src_pos == self.packet.len(),
+        }
     }
 
     /// Total frames handed to the ring since opening.
@@ -272,12 +431,18 @@ impl MusicStream {
 
     /// Source sample rate declared by the track.
     pub fn source_rate(&self) -> u32 {
-        self.reader.source_rate()
+        match &self.source {
+            StreamSource::Ogg(reader) => reader.source_rate(),
+            StreamSource::Wav { source_rate, .. } => *source_rate,
+        }
     }
 
     /// Output sample rate produced by this stream.
     pub fn output_rate(&self) -> u32 {
-        self.reader.output_rate()
+        match &self.source {
+            StreamSource::Ogg(reader) => reader.output_rate(),
+            StreamSource::Wav { output_rate, .. } => *output_rate,
+        }
     }
 
     /// Gives the writing half of the ring back so another stream can use it.

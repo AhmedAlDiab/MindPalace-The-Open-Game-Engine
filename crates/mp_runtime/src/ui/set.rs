@@ -130,15 +130,35 @@ impl WidgetSet {
             .position(|t| t.node == node)
             .and_then(|i| self.sizes[i])
     }
+    /// Whether multi-line word wrapping is enabled for a `Text` node.
+    pub fn text_wrap(&self, node: u16) -> bool {
+        self.texts[..self.texts_len]
+            .iter()
+            .find(|t| t.node == node)
+            .is_some_and(|t| t.wrap)
+    }
     /// Texts.
     pub fn texts(&self) -> &[TextSlot] {
         &self.texts[..self.texts_len]
     }
     pub(super) fn push_sized_text(&mut self, node: u16, text: &str, size: Option<f32>) {
+        self.push_sized_wrapped_text(node, text, size, false);
+    }
+    pub(super) fn push_sized_wrapped_text(
+        &mut self,
+        node: u16,
+        text: &str,
+        size: Option<f32>,
+        wrap: bool,
+    ) {
         let label = self.authored_label(text);
         if self.texts_len < MAX_TEXTS {
             self.sizes[self.texts_len] = size;
-            self.texts[self.texts_len] = TextSlot { node, text: label };
+            self.texts[self.texts_len] = TextSlot {
+                node,
+                text: label,
+                wrap,
+            };
             self.texts_len += 1;
         } else {
             self.dropped_texts = self.dropped_texts.saturating_add(1);
@@ -316,7 +336,12 @@ impl WidgetSet {
         true
     }
 
-    pub(super) fn set_modal(&mut self, widget: u16, open: bool) -> bool {
+    pub(super) fn set_modal_with_exclusive(
+        &mut self,
+        widget: u16,
+        open: bool,
+        exclusive: bool,
+    ) -> bool {
         let Some(slot) = self.slot(widget) else {
             return false;
         };
@@ -324,6 +349,9 @@ impl WidgetSet {
             return false;
         }
         if open {
+            if exclusive {
+                self.modal_stack.clear();
+            }
             self.open_modal(widget);
             self.modal_is_open(widget)
         } else {
