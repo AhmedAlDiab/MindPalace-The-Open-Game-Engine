@@ -181,6 +181,7 @@ pub(crate) fn finish_stage(
         })?;
     }
     let (bundle_bytes, bundle_file_count) = super::fs_walk::stage_inventory(stage)?;
+    portal.verify_submission_limits(bundle_file_count, bundle_bytes)?;
     Ok(BundleMetrics {
         wasm_bytes,
         bundle_bytes,

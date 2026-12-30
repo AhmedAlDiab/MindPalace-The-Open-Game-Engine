@@ -234,6 +234,10 @@ pub struct TextDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     /// Name.
     pub name: Option<String>,
+    /// Wrap text onto multiple lines within the widget's laid-out width.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[cfg_attr(feature = "schema-gen", schemars(skip))]
+    pub wrap: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -582,6 +586,10 @@ pub struct ModalDef {
 
 fn default_font_size() -> f32 {
     24.0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn default_row_height() -> Option<f32> {

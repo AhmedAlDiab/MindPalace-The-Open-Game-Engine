@@ -762,3 +762,9 @@ nonzero.
 - **CPU-Writable Textures & Sprite Hit-Flash (`mp_render_2d`, `mp_schema`):** `DrawableTexture2D` (`1..=4096` RGBA8, zero `wgpu::`, dirty tracking, `clear`, `set_pixel`, `get_pixel`, `fill_rect`, `fill_circle`, `blit_rgba`) and `SpriteOptions::flash_color` (`[r, g, b, mix]`) wired into `QuadInstance::set_flash_color`.
 - **Virtual Joystick & Buttons (`mp_mobile_kit`):** Zero-alloc `VirtualJoystick` (fixed/floating, deadzone-remapped unit vector) and 4-slot `ActionButtonCluster`.
 - **Localization (`mp_runtime::locale`):** `StringTable` (`BTreeMap`-backed JSON loader, `tr`, `tr_plural`, `missing_keys`), exact CLDR 6-category Arabic `plural_category`, and placeholder-safe `pseudolocalize`.
+
+## Wave 18 Web Audio, UI Wrapping & Procgen
+
+- **Hybrid 3D Web Audio (`mp_web::hybrid`):** Mirrors `mp_web::host` with gesture-driven WebAudio unlock and per-frame `audio::pump_audio`.
+- **Multi-line UI Text Wrapping (`mp_schema::widgets::TextDef`, `mp_runtime::font_access`):** Optional `TextDef::wrap: bool` (`skip_serializing_if = "is_false"`, `schemars(skip)`) and `GameApp::measure_paragraph_height(text, size, max_width, line_height) -> Option<(usize, f32)>`.
+- **Auto-Tile & Seeded Noise (`mp_runtime::grid::procgen`):** Zero-alloc `BLOB47_COUNT`, `blob47_mask`, `blob47_tile_index`, `hash_grid_2d`, `value_noise_2d`, and `fbm_2d`.

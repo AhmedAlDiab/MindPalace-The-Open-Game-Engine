@@ -50,6 +50,32 @@ impl GameApp {
         Some(measure_text_bounds(&font.meta, text, size, max_width))
     }
 
+    /// Measure wrapped paragraph `(line_count, pixel_height)` using the active UI font.
+    ///
+    /// Returns `None` when no UI font is loaded or `size`, `max_width`, or `line_height`
+    /// is non-finite or non-positive.
+    pub fn measure_paragraph_height(
+        &self,
+        text: &str,
+        size: f32,
+        max_width: f32,
+        line_height: f32,
+    ) -> Option<(usize, f32)> {
+        if !size.is_finite()
+            || size <= 0.0
+            || !max_width.is_finite()
+            || max_width <= 0.0
+            || !line_height.is_finite()
+            || line_height <= 0.0
+        {
+            return None;
+        }
+        let font = self.ui_font_asset()?;
+        let [_w, h] = measure_text_bounds(&font.meta, text, size, Some(max_width));
+        let lines = ((h / size.max(1.0)).ceil() as usize).max(1);
+        Some((lines, (lines as f32) * line_height))
+    }
+
     /// Resolve `(uv_rect, texture_slot)` for an atlas frame (e.g. for textured particles).
     pub fn resolve_atlas_frame(&self, atlas: &str, frame: &str) -> Option<([f32; 4], u32)> {
         let asset = self.atlases.get(atlas)?;

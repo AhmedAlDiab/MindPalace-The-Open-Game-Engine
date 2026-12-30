@@ -534,3 +534,8 @@ enabled. `mp build android --features` overrides the manifest for one build.
 - `mp playtest --non-spatial` — evaluate stuck detection using `state_hash` transitions instead of entity pixel movement for stationary UI/card games.
 - `mp rewind --diff <TICK_A> <TICK_B>` — emit a compact entity/input diff between two explicit ticks within the 16 KB JSON ceiling; `--window 1 --at 0` cleanly includes tick `0`.
 - `mp snap --debug-overlay <layers>` — adds `grid`, `ids`, `pivots`, and `margins` alongside `bounds`, `colliders`, `ui`, and `all`.
+
+## Wave 18 Portal Preflight & Durability
+
+- `mp build web --portal <itch|poki|crazygames>` — adds fail-closed `MAX_PORTAL_FILES = 1500` and per-portal bundle size caps (`Poki`/`CrazyGames`: `20,000,000 B`, `itch`: `500,000,000 B`).
+- `mp scene` atomic undo sidecars now `fsync` the parent directory on Unix after rename.

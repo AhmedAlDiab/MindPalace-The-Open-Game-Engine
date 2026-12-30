@@ -24,7 +24,52 @@ pub(crate) enum PortalTarget {
     CrazyGames,
 }
 
+/// Maximum file count allowed in any portal submission bundle.
+pub(crate) const MAX_PORTAL_FILES: usize = 1_500;
+/// Maximum initial bundle size in bytes for CrazyGames submissions (20 MB).
+pub(crate) const MAX_CRAZYGAMES_BYTES: u64 = 20_000_000;
+/// Maximum initial bundle size in bytes for Poki submissions (20 MB).
+pub(crate) const MAX_POKI_BYTES: u64 = 20_000_000;
+/// Maximum initial bundle size in bytes for itch.io submissions (500 MB).
+pub(crate) const MAX_ITCH_BYTES: u64 = 500_000_000;
+
 impl PortalTarget {
+    /// Fail-closed preflight check for portal file-count and bundle-size limits.
+    pub(crate) fn verify_submission_limits(
+        self,
+        file_count: usize,
+        total_bytes: u64,
+    ) -> Result<(), Failure> {
+        if self == Self::None {
+            return Ok(());
+        }
+        if file_count > MAX_PORTAL_FILES {
+            return Err(Failure::new(
+                ErrorClass::Publish,
+                format!(
+                    "bundle for --portal {} exceeds file limit: {file_count} files > {MAX_PORTAL_FILES}",
+                    self.as_str()
+                ),
+            ));
+        }
+        let max_bytes = match self {
+            Self::None => return Ok(()),
+            Self::Itch => MAX_ITCH_BYTES,
+            Self::Poki => MAX_POKI_BYTES,
+            Self::CrazyGames => MAX_CRAZYGAMES_BYTES,
+        };
+        if total_bytes > max_bytes {
+            return Err(Failure::new(
+                ErrorClass::Publish,
+                format!(
+                    "bundle for --portal {} exceeds size limit: {total_bytes} B > {max_bytes} B",
+                    self.as_str()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// Canonical lowercase CLI/JSON identifier.
     pub(crate) fn as_str(self) -> &'static str {
         match self {

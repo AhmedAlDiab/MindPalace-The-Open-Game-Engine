@@ -74,6 +74,9 @@ pub use crate::flipbook::{FlipbookClip, FlipbookClipId};
 pub use crate::game_phase::{GamePhase, GamePhaseState};
 pub use crate::gamepad::{GamepadAxis, GamepadButton, GamepadState, MAX_GAMEPADS};
 pub use crate::gameplay_helpers::{CooldownTimer, PathFollower};
+pub use crate::grid::procgen::{
+    BLOB47_COUNT, blob47_mask, blob47_tile_index, fbm_2d, hash_grid_2d, value_noise_2d,
+};
 pub use crate::grid::{
     CardinalDir, DropShadow, EdgeSockets, FixedGraph, GraphEdge, GridCoord, GridSearchScratch,
     HexCoord, HexGrid, HexOrientation, IsoGrid, IsoProjection, NeighborEdge, OccupancyBoard,
