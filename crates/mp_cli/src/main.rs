@@ -2219,6 +2219,7 @@ fn main() -> ExitCode {
                         step,
                         ticks: ticks.as_deref(),
                         debug_overlay: debug_overlay.as_deref(),
+                        no_build,
                         verbose,
                         json_output: json,
                     }),

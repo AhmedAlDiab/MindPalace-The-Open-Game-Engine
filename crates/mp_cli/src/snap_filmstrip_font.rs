@@ -23,3 +23,30 @@ pub(super) fn glyph_5x7(ch: char) -> [u8; 7] {
         _ => [0; 7],
     }
 }
+
+pub(super) fn draw_text(
+    dst: &mut [u8],
+    sheet_w: u32,
+    sheet_h: u32,
+    mut x: u32,
+    y: u32,
+    text: &str,
+    color: [u8; 4],
+) {
+    for ch in text.chars() {
+        let glyph = glyph_5x7(ch);
+        for (ry, row) in glyph.iter().enumerate() {
+            for rx in 0..5u32 {
+                if (row >> (4 - rx)) & 1 == 1 {
+                    let px = x + rx;
+                    let py = y + ry as u32;
+                    if px < sheet_w && py < sheet_h {
+                        let off = ((py * sheet_w + px) as usize) * 4;
+                        dst[off..off + 4].copy_from_slice(&color);
+                    }
+                }
+            }
+        }
+        x = x.saturating_add(6);
+    }
+}

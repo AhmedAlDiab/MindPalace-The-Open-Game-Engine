@@ -58,6 +58,9 @@ fn component_names(components: &mp_schema::Components) -> Vec<&'static str> {
     if components.sprite_renderer.is_some() {
         names.push("SpriteRenderer");
     }
+    if components.sprite_options.is_some() {
+        names.push("SpriteOptions");
+    }
     if components.nine_slice.is_some() {
         names.push("NineSlice");
     }
@@ -78,6 +81,15 @@ fn component_names(components: &mp_schema::Components) -> Vec<&'static str> {
     }
     if components.visible.is_some() {
         names.push("Visible");
+    }
+    if components.mesh_3d.is_some() {
+        names.push("Mesh3D");
+    }
+    if components.camera_3d.is_some() {
+        names.push("Camera3D");
+    }
+    if components.custom.is_some() {
+        names.push("Custom");
     }
     names.sort_unstable();
     names

@@ -11,6 +11,8 @@
 #![deny(missing_docs)]
 
 #[cfg(not(target_os = "android"))]
+mod filmstrip;
+#[cfg(not(target_os = "android"))]
 mod fuzz;
 #[cfg(not(target_os = "android"))]
 pub mod host;

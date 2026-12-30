@@ -38,15 +38,6 @@ impl GamePlugin for {ident} {{
         }}))
     }}
 
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    fn render_stage(
-        &self,
-        _backend: &mut dyn GpuBackend,
-        _format: TextureFormat,
-    ) -> Option<Box<dyn RenderStage>> {{
-        None
-    }}
-
     fn render_stage_async<'a>(
         &'a self,
         mut backend: mp_render::AsyncBackend<'a>,

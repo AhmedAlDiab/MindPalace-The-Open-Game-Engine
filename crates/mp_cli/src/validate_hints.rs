@@ -423,6 +423,22 @@ fn valid_fields_for(path: &str) -> Vec<&'static str> {
         vec![]
     } else if p.contains("components.spriterenderer") {
         vec!["atlas", "frame", "color", "z_layer"]
+    } else if p.contains("components.spriteoptions") {
+        vec!["additive", "depth_hint"]
+    } else if p.contains("components.mesh3d") {
+        vec!["mesh", "material", "cast_shadows", "depth_override"]
+    } else if p.contains("components.camera3d") {
+        vec![
+            "position",
+            "target",
+            "up",
+            "fov_deg",
+            "ortho_size",
+            "near",
+            "far",
+        ]
+    } else if p.contains("components.custom") {
+        vec![]
     } else if p.contains("components.nineslice") {
         vec!["atlas", "frame", "border", "color", "z_layer"]
     } else if p.contains("components.textmsdf") {

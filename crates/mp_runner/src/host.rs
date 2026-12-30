@@ -187,11 +187,15 @@ impl Args {
                     "--dom",
                     "--hide-ui",
                     "--hide-gameplay",
+                    "--filmstrip",
                 ],
                 &[
                     "--scene",
                     "--shots",
                     "--tick",
+                    "--ticks",
+                    "--count",
+                    "--step",
                     "--seed",
                     "--input",
                     "--date",
@@ -717,6 +721,9 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("snap", raw)?;
     if let Some(spec) = args.value("--shots") {
         return crate::shots::run_shots::<G>(&args, Path::new(spec));
+    }
+    if args.flag("--filmstrip") {
+        return crate::filmstrip::run_filmstrip::<G>(&args);
     }
     if args.flag("--matrix") {
         return crate::matrix::run_matrix::<G>(&args);

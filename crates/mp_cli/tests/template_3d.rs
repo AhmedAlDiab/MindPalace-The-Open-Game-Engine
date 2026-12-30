@@ -49,6 +49,11 @@ fn template_3d_scaffolds_hyphenated_project_with_render_stage() {
     let core_lib = std::fs::read_to_string(dir.join("core/src/lib.rs")).unwrap();
     assert!(core_lib.contains("impl GamePlugin for My3dGame"));
     assert!(core_lib.contains("fn render_stage("));
+    assert!(core_lib.contains("fn render_stage_async"));
+    assert!(core_lib.contains("Renderer3D::new_async"));
+    assert!(!core_lib.contains(
+        "#[cfg(all(target_arch = \"wasm32\", target_os = \"unknown\"))]\n    fn render_stage("
+    ));
     assert!(core_lib.contains("DrawList3D"));
 
     let host_main = std::fs::read_to_string(dir.join("host/src/main.rs")).unwrap();

@@ -1,10 +1,9 @@
 //! `mp snap --filmstrip`: multi-tick labelled contact-sheet PNG generator.
 
-use std::path::Path;
-use std::sync::Arc;
-
 use mp_render_2d::HeadlessRenderer;
 use serde_json::json;
+use std::path::Path;
+use std::sync::Arc;
 
 use crate::{CliError, FsAssetSource, manifest, project, sim_date};
 
@@ -30,6 +29,7 @@ pub(crate) struct FilmstripOptions<'a> {
     pub(crate) step: Option<u64>,
     pub(crate) ticks: Option<&'a str>,
     pub(crate) debug_overlay: Option<&'a str>,
+    pub(crate) no_build: bool,
     pub(crate) verbose: bool,
     pub(crate) json_output: bool,
 }
@@ -100,6 +100,47 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
             .as_ref()
             .and_then(|s| s.default_date.as_deref()),
     )?;
+    if opts.debug_overlay.is_none()
+        && let Some((root, package)) = project::compiled_runner(&scene_file)
+    {
+        let mut args = vec![
+            "--filmstrip".to_owned(),
+            "--scene".to_owned(),
+            crate::absolute_path(&scene_file)?.display().to_string(),
+            "--seed".to_owned(),
+            seed.to_string(),
+            "--date".to_owned(),
+            format!("{:04}-{:02}-{:02}", date.0, date.1, date.2),
+            "--out".to_owned(),
+            crate::absolute_path(opts.out)?.display().to_string(),
+        ];
+        if let Some(w) = opts.width {
+            args.extend(["--width".to_owned(), w.to_string()]);
+        }
+        if let Some(h) = opts.height {
+            args.extend(["--height".to_owned(), h.to_string()]);
+        }
+        if let Some(c) = opts.count {
+            args.extend(["--count".to_owned(), c.to_string()]);
+        }
+        if let Some(s) = opts.step {
+            args.extend(["--step".to_owned(), s.to_string()]);
+        }
+        if let Some(t) = opts.ticks {
+            args.extend(["--ticks".to_owned(), t.to_owned()]);
+        }
+        if opts.json_output {
+            args.push("--json".to_owned());
+        }
+        if opts.verbose {
+            args.push("--verbose".to_owned());
+        }
+        return if opts.no_build {
+            crate::run_compiled_no_build(&root, &package, "snap", args)
+        } else {
+            crate::run_compiled(&root, &package, "snap", args)
+        };
+    }
     let scene = project::load_scene(&scene_file)?;
     let (canvas_w, canvas_h) = (scene.canvas.width.max(1), scene.canvas.height.max(1));
     let cell_w = opts.width.unwrap_or(canvas_w.min(270)).max(16);
@@ -212,7 +253,7 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
         let short_hash: String = state_hash.chars().take(6).collect();
         let marker = if changed { "*" } else { " " };
         let label = format!("t{tick} {short_hash}{marker}");
-        draw_text(
+        font::draw_text(
             &mut sheet,
             sheet_w,
             sheet_h,
@@ -268,32 +309,5 @@ fn blit_cell(dst: &mut [u8], dst_w: u32, src: &[u8], w: u32, h: u32, ox: u32, oy
         let dst_start = (((oy + y) * dst_w + ox) as usize) * 4;
         dst[dst_start..dst_start + row_bytes]
             .copy_from_slice(&src[src_start..src_start + row_bytes]);
-    }
-}
-
-fn draw_text(
-    dst: &mut [u8],
-    sheet_w: u32,
-    sheet_h: u32,
-    mut x: u32,
-    y: u32,
-    text: &str,
-    color: [u8; 4],
-) {
-    for ch in text.chars() {
-        let glyph = font::glyph_5x7(ch);
-        for (ry, row) in glyph.iter().enumerate() {
-            for rx in 0..5u32 {
-                if (row >> (4 - rx)) & 1 == 1 {
-                    let px = x + rx;
-                    let py = y + ry as u32;
-                    if px < sheet_w && py < sheet_h {
-                        let off = ((py * sheet_w + px) as usize) * 4;
-                        dst[off..off + 4].copy_from_slice(&color);
-                    }
-                }
-            }
-        }
-        x = x.saturating_add(6);
     }
 }
