@@ -766,5 +766,5 @@ nonzero.
 ## Wave 18 Web Audio, UI Wrapping & Procgen
 
 - **Hybrid 3D Web Audio (`mp_web::hybrid`):** Mirrors `mp_web::host` with gesture-driven WebAudio unlock and per-frame `audio::pump_audio`.
-- **Multi-line UI Text Wrapping (`mp_schema::widgets::TextDef`, `mp_runtime::font_access`):** Optional `TextDef::wrap: bool` (`skip_serializing_if = "is_false"`, `schemars(skip)`) and `GameApp::measure_paragraph_height(text, size, max_width, line_height) -> Option<(usize, f32)>`.
+- **Multi-line UI Text Wrapping (`mp_schema::widgets::TextDef`, `mp_runtime::ui`, `mp_runtime::font_access`):** Optional `TextDef::wrap: bool` (`skip_serializing_if = "is_false"`, `schemars(skip)`) renders multi-line word-wrapped text bounded and vertically clamped to the widget rect, and `GameApp::measure_paragraph_height(text, size, max_width, line_height) -> Option<(usize, f32)>`.
 - **Auto-Tile & Seeded Noise (`mp_runtime::grid::procgen`):** Zero-alloc `BLOB47_COUNT`, `blob47_mask`, `blob47_tile_index`, `hash_grid_2d`, `value_noise_2d`, and `fbm_2d`.

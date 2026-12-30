@@ -184,7 +184,7 @@ raw documentation bytes.
 - [Getting started](docs/GETTING_STARTED.md) · [Game development guide](docs/GAME_DEV_GUIDE.md) · [Android and monetization](docs/ANDROID_AND_MONETIZATION.md). APK builds run `:app:verifyApk` and support single-ABI releases; AABs require `--abi all`.
 - [Agent workflow](docs/AI_AGENT_WORKFLOW.md) · [CLI reference](docs/CLI_REFERENCE.md) · [llms.txt](llms.txt). Skill pack v33 has identity `e358374612ad2af9`. Run `mp doctor --api-diff --json` in a project to check compatibility.
 - For Luau `mp.*` callbacks, start with `references/rust-api.md` in the generated pack or the [game development guide](docs/GAME_DEV_GUIDE.md). `mp capabilities --json` lists CLI commands, not script functions.
-- [Architecture](docs/ARCHITECTURE.md) · [3D status (M12.1)](docs/ARCHITECTURE.md#3d-status-m121) · [Benchmarks](BENCHMARKS.md). See how `CameraView::fit_design` centers the design space and how the HUD overlays the 3D pass.
+- [Architecture](docs/ARCHITECTURE.md) · [3D status (M12.1)](docs/ARCHITECTURE.md#3d-status-m121) · [Safety](docs/SAFETY.md) · [Benchmarks](BENCHMARKS.md). See how `CameraView::fit_design` centers the design space and how the HUD overlays the 3D pass.
 - [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## License

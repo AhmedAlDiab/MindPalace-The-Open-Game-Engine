@@ -89,27 +89,53 @@ fn score_command(meta: &CommandMeta, query_lc: &str, tokens: &[&str]) -> u32 {
     let purpose_lc = meta.purpose.to_ascii_lowercase();
     let ref_lc = meta.reference.to_ascii_lowercase();
 
-    let mut score = 0u32;
-    if name_lc == query_lc {
-        score += 100;
-    } else if name_lc.contains(query_lc) {
-        score += 60;
+    let name_words: Vec<&str> = name_lc.split_whitespace().collect();
+    let exact_name = name_lc == query_lc;
+    let name_match = !exact_name
+        && (name_lc.starts_with(query_lc)
+            || name_lc.contains(query_lc)
+            || tokens.iter().any(|tok| name_words.contains(tok)));
+    let kw_match = meta
+        .keywords
+        .iter()
+        .any(|kw| *kw == query_lc || tokens.contains(kw));
+    let text_match = tokens
+        .iter()
+        .any(|tok| args_lc.contains(tok) || purpose_lc.contains(tok) || ref_lc.contains(tok));
+
+    if !exact_name && !name_match && !kw_match && !text_match {
+        return 0;
+    }
+
+    let tier_base = if exact_name {
+        10_000
+    } else if name_match {
+        1_000
+    } else if kw_match {
+        100
+    } else {
+        1
+    };
+
+    let mut bonus = 0u32;
+    if name_lc.starts_with(query_lc) {
+        bonus += 40;
     }
     for &tok in tokens {
-        if name_lc.split_whitespace().any(|w| w == tok) {
-            score += 30;
+        if name_words.contains(&tok) {
+            bonus += 30;
         }
         if meta.keywords.contains(&tok) {
-            score += 20;
+            bonus += 20;
         }
         if name_lc.contains(tok) || args_lc.contains(tok) {
-            score += 12;
+            bonus += 12;
         }
         if purpose_lc.contains(tok) || ref_lc.contains(tok) {
-            score += 6;
+            bonus += 6;
         }
     }
-    score
+    tier_base + bonus
 }
 
 /// Print standard clap help for the root command or a nested subcommand path.
@@ -139,3 +165,7 @@ pub(crate) fn run_topic(mut cmd: clap::Command, topic: &[String]) -> Result<u8, 
     println!();
     Ok(0)
 }
+
+#[cfg(test)]
+#[path = "help_command_tests.rs"]
+mod tests;

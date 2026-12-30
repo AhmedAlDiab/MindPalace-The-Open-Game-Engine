@@ -8,6 +8,8 @@ use super::error::{ErrorClass, Failure};
 pub(crate) const POKI_SDK_URL: &str = "https://game-cdn.poki.com/scripts/v2/poki-sdk.js";
 /// Official CrazyGames v3 SDK script URL.
 pub(crate) const CRAZYGAMES_SDK_URL: &str = "https://sdk.crazygames.com/crazygames-sdk-v3.js";
+/// Official YouTube Playables SDK script URL.
+pub(crate) const YOUTUBE_SDK_URL: &str = "https://www.youtube.com/game_api/v1";
 
 /// Supported web portal packaging targets for `mp build web`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -22,6 +24,9 @@ pub(crate) enum PortalTarget {
     /// CrazyGames SDK v3 packaging with offline-safe no-op fallback.
     #[value(name = "crazygames")]
     CrazyGames,
+    /// YouTube Playables SDK packaging with offline-safe no-op fallback (15 MiB ceiling).
+    #[value(name = "youtube")]
+    YouTube,
 }
 
 /// Maximum file count allowed in any portal submission bundle.
@@ -32,6 +37,8 @@ pub(crate) const MAX_CRAZYGAMES_BYTES: u64 = 20_000_000;
 pub(crate) const MAX_POKI_BYTES: u64 = 20_000_000;
 /// Maximum initial bundle size in bytes for itch.io submissions (500 MB).
 pub(crate) const MAX_ITCH_BYTES: u64 = 500_000_000;
+/// Maximum initial bundle size in bytes for YouTube Playables submissions (15 MiB).
+pub(crate) const MAX_YOUTUBE_BYTES: u64 = 15 * 1024 * 1024;
 
 impl PortalTarget {
     /// Fail-closed preflight check for portal file-count and bundle-size limits.
@@ -57,6 +64,7 @@ impl PortalTarget {
             Self::Itch => MAX_ITCH_BYTES,
             Self::Poki => MAX_POKI_BYTES,
             Self::CrazyGames => MAX_CRAZYGAMES_BYTES,
+            Self::YouTube => MAX_YOUTUBE_BYTES,
         };
         if total_bytes > max_bytes {
             return Err(Failure::new(
@@ -77,12 +85,13 @@ impl PortalTarget {
             Self::Itch => "itch",
             Self::Poki => "poki",
             Self::CrazyGames => "crazygames",
+            Self::YouTube => "youtube",
         }
     }
 
     /// Returns `true` if this target references an external portal SDK script.
     pub(crate) fn requires_external_sdk(self) -> bool {
-        matches!(self, Self::Poki | Self::CrazyGames)
+        matches!(self, Self::Poki | Self::CrazyGames | Self::YouTube)
     }
 
     /// Declared external SDK `<script>` URLs for this target (empty for `none`/`itch`).
@@ -91,6 +100,7 @@ impl PortalTarget {
             Self::None | Self::Itch => &[],
             Self::Poki => &[POKI_SDK_URL],
             Self::CrazyGames => &[CRAZYGAMES_SDK_URL],
+            Self::YouTube => &[YOUTUBE_SDK_URL],
         }
     }
 
@@ -115,6 +125,7 @@ impl PortalTarget {
             Self::Itch => Some(ITCH_BRIDGE_JS),
             Self::Poki => Some(POKI_BRIDGE_JS),
             Self::CrazyGames => Some(CRAZYGAMES_BRIDGE_JS),
+            Self::YouTube => Some(YOUTUBE_BRIDGE_JS),
         }
     }
 
@@ -207,3 +218,22 @@ const CRAZYGAMES_BRIDGE_JS: &str = r#"(function () {
   };
 })();
 "#;
+
+const YOUTUBE_BRIDGE_JS: &str = r#"(function () {
+  "use strict";
+  function sdk() { return window.ytgame || null; }
+  window.MPPortal = {
+    name: "youtube",
+    init: function () { var s = sdk(); if (s && s.game && s.game.firstFrameReady) s.game.firstFrameReady(); if (s && s.game && s.game.gameReady) s.game.gameReady(); return Promise.resolve(); },
+    gameplayStart: function () {},
+    gameplayStop: function () {},
+    happyTime: function () {},
+    commercialBreak: function () { return Promise.resolve(); },
+    rewardedBreak: function () { return Promise.resolve(false); }
+  };
+})();
+"#;
+
+#[cfg(test)]
+#[path = "portal_tests.rs"]
+mod tests;

@@ -99,6 +99,8 @@ pub struct TextSlot {
     pub node: u16,
     /// Text.
     pub text: LabelBuf,
+    /// Whether multi-line word wrapping is enabled.
+    pub wrap: bool,
 }
 
 /// Behaviour of a widget slot.

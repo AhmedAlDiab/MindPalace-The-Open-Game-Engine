@@ -188,6 +188,8 @@ fn detect_portal(root: &Path, html: &str) -> PortalTarget {
         PortalTarget::Poki
     } else if hay.contains("name: \"crazygames\"") {
         PortalTarget::CrazyGames
+    } else if hay.contains("name: \"youtube\"") {
+        PortalTarget::YouTube
     } else if hay.contains("name: \"itch\"") {
         PortalTarget::Itch
     } else {
