@@ -35,6 +35,79 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
           fi
 
+  build-linux:
+    name: build mp (linux-x64)
+    needs: prepare
+    if: always() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux build dependencies, gh CLI, and rustup
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git gnupg libasound2-dev pkg-config
+          mkdir -p -m 755 /etc/apt/keyrings
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
+          chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+            > /etc/apt/sources.list.d/github-cli.list
+          apt-get update
+          apt-get install -y --no-install-recommends gh
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RELEASE_TOOLCHAIN }}
+          targets: x86_64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build mp binary
+        shell: bash
+        run: |
+          cargo build --release --locked -p mindpalace-cli --bin mp --target "x86_64-unknown-linux-gnu"
+
+      - name: Verify Linux glibc floor (<= GLIBC_2.35)
+        shell: bash
+        run: |
+          max_glibc="$(objdump -T "target/x86_64-unknown-linux-gnu/release/mp" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV | tail -n 1 || true)"
+          echo "Max required glibc symbol: ${max_glibc:-none}"
+          if [[ -n "$max_glibc" ]] && [[ "$(printf '%s\nGLIBC_2.35\n' "$max_glibc" | sort -uV | tail -n 1)" != "GLIBC_2.35" ]]; then
+            echo "error: Linux release binary requires ${max_glibc} (> GLIBC_2.35)" >&2
+            exit 1
+          fi
+
+      - name: Package archive and checksum (Linux)
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          NAME="mp-${VERSION}-linux-x64.tar.gz"
+          rm -rf "dist/pkg"
+          mkdir -p "dist/pkg"
+          cp "target/x86_64-unknown-linux-gnu/release/mp" "dist/pkg/mp"
+          cp "LICENSE-APACHE" "dist/pkg/LICENSE-APACHE"
+          cp "LICENSE-MIT" "dist/pkg/LICENSE-MIT"
+          tar -C "dist/pkg" -czf "dist/${NAME}" .
+          (cd "dist" && sha256sum "${NAME}" > "${NAME}.sha256")
+
+      - name: Upload archive and checksum to draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256 --clobber
+
   build:
     name: build mp (${{ matrix.slug }})
     needs: prepare
@@ -45,11 +118,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - slug: linux-x64
-            target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
-            archive: tar.gz
-            bin: mp
           - slug: windows-x64
             target: x86_64-pc-windows-msvc
             os: windows-latest
@@ -65,12 +133,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Linux audio dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config
-
       - name: Install Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
@@ -83,17 +145,6 @@ jobs:
         shell: bash
         run: |
           cargo build --release --locked -p mindpalace-cli --bin mp --target "${{ matrix.target }}"
-
-      - name: Verify Linux glibc floor (<= GLIBC_2.35)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          max_glibc="$(objdump -T "target/${{ matrix.target }}/release/${{ matrix.bin }}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV | tail -n 1 || true)"
-          echo "Max required glibc symbol: ${max_glibc:-none}"
-          if [[ -n "$max_glibc" ]] && [[ "$(printf '%s\nGLIBC_2.35\n' "$max_glibc" | sort -uV | tail -n 1)" != "GLIBC_2.35" ]]; then
-            echo "error: Linux release binary requires ${max_glibc} (> GLIBC_2.35)" >&2
-            exit 1
-          fi
 
       - name: Package archive and checksum (Unix)
         if: matrix.archive == 'tar.gz'
@@ -139,7 +190,7 @@ jobs:
 
   publish-crates:
     name: publish crates.io packages in topological order
-    needs: build
+    needs: [build, build-linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -184,7 +235,7 @@ jobs:
 
   publish:
     name: publish checksums and finalize release
-    needs: [build, publish-crates]
+    needs: [build, build-linux, publish-crates]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
