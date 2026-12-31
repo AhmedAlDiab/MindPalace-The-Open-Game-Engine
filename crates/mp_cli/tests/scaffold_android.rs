@@ -359,6 +359,32 @@ fn android_build_forwards_the_debug_signing_opt_in() {
     let fake_ndk = dir.join("fake-ndk");
     std::fs::create_dir_all(fake_ndk.join("toolchains/llvm/prebuilt")).unwrap();
 
+    let fake_bin = dir.join("fake-bin");
+    std::fs::create_dir_all(&fake_bin).unwrap();
+    #[cfg(windows)]
+    std::fs::write(
+        fake_bin.join("rustup.cmd"),
+        "@echo off\r\necho aarch64-linux-android\r\necho x86_64-linux-android\r\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let stub = fake_bin.join("rustup");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\necho aarch64-linux-android\necho x86_64-linux-android\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let existing_path = std::env::var_os("PATH").unwrap_or_default();
+    let fake_path = std::env::join_paths(
+        std::iter::once(fake_bin.clone()).chain(std::env::split_paths(&existing_path)),
+    )
+    .unwrap();
+
     let path = dir.join("mindpalace.toml");
     let manifest = read(&path);
     for (allow_debug, setting, expected) in [
@@ -373,6 +399,7 @@ fn android_build_forwards_the_debug_signing_opt_in() {
         .unwrap();
         let mut command = Command::new(mp());
         command
+            .env("PATH", &fake_path)
             .env("ANDROID_NDK_HOME", &fake_ndk)
             .args(["build", "android", "--apk", "--json"]);
         if allow_debug {

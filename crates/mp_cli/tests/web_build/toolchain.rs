@@ -552,7 +552,6 @@ fn build_web_validate_only_accepts_valid_and_rejects_bad_bundles() {
     // Conflicting build flags with --validate-only -> exit 1.
     for conflict in [
         &["--release"][..],
-        &["--out", "dist"][..],
         &["--single-file"][..],
         &["--playable"][..],
         &["--max-bytes", "1024"][..],

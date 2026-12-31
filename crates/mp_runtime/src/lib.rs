@@ -208,7 +208,7 @@ pub trait GamePlugin: Send + Sync + 'static {
     /// Register.
     fn register(&self, app: &mut GameApp);
 
-    /// Called once during [`GameApp::build`] immediately after scene entities
+    /// Called once during `GameApp::build` immediately after scene entities
     /// have loaded (before tick 1). Use this hook to inspect or mutate authored
     /// scene entities such as `Tilemap` rows during startup.
     fn on_scene_loaded(&self, _app: &mut GameApp) {}
