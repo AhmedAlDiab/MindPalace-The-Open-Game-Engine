@@ -3,8 +3,46 @@
 /// Maximum number of simultaneously tracked pressed key codes.
 pub const MAX_KEYS: usize = 32;
 
+/// Maximum number of per-tick key transition events buffered without allocation.
+pub const MAX_KEY_EVENTS: usize = 64;
+
 /// Maximum UTF-8 byte length stored per canonical key code (e.g. `"ArrowRight"`).
 pub const MAX_KEY_LEN: usize = 32;
+
+/// One discrete keyboard transition recorded during the current frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyEvent {
+    bytes: [u8; MAX_KEY_LEN],
+    len: u8,
+    /// `true` for key-down transitions, `false` for key-up transitions.
+    pub pressed: bool,
+}
+
+impl KeyEvent {
+    const EMPTY: Self = Self {
+        bytes: [0; MAX_KEY_LEN],
+        len: 0,
+        pressed: false,
+    };
+
+    /// Create a key event with `code` truncated on a UTF-8 boundary to `MAX_KEY_LEN`.
+    pub fn new(code: &str, pressed: bool) -> Self {
+        let truncated = truncate_utf8(code, MAX_KEY_LEN);
+        let raw = truncated.as_bytes();
+        let mut bytes = [0u8; MAX_KEY_LEN];
+        bytes[..raw.len()].copy_from_slice(raw);
+        Self {
+            bytes,
+            len: raw.len() as u8,
+            pressed,
+        }
+    }
+
+    /// Borrow the canonical key code string.
+    pub fn code(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+}
 
 #[derive(Clone, Copy)]
 struct KeySlot {
@@ -53,6 +91,8 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
 pub struct KeyboardState {
     slots: [KeySlot; MAX_KEYS],
     count: usize,
+    events: [KeyEvent; MAX_KEY_EVENTS],
+    event_count: usize,
 }
 
 impl Default for KeyboardState {
@@ -75,6 +115,15 @@ impl KeyboardState {
         Self {
             slots: [KeySlot::EMPTY; MAX_KEYS],
             count: 0,
+            events: [KeyEvent::EMPTY; MAX_KEY_EVENTS],
+            event_count: 0,
+        }
+    }
+
+    fn push_event(&mut self, code: &str, pressed: bool) {
+        if self.event_count < MAX_KEY_EVENTS {
+            self.events[self.event_count] = KeyEvent::new(code, pressed);
+            self.event_count += 1;
         }
     }
 
@@ -94,6 +143,7 @@ impl KeyboardState {
             self.slots[self.count].set(code, true);
             self.count += 1;
         }
+        self.push_event(code, true);
     }
 
     /// Record a key-up event. Sub-tick releases on a `just_pressed` key stay
@@ -104,6 +154,7 @@ impl KeyboardState {
             .iter()
             .position(|slot| slot.as_str() == code)
         {
+            self.push_event(code, false);
             if self.slots[pos].just_pressed {
                 self.slots[pos].pending_release = true;
             } else {
@@ -121,6 +172,7 @@ impl KeyboardState {
             *slot = KeySlot::EMPTY;
         }
         self.count = 0;
+        self.event_count = 0;
     }
 
     /// Clear edge-triggered `just_pressed` flags and remove keys released sub-tick.
@@ -137,6 +189,12 @@ impl KeyboardState {
                 i += 1;
             }
         }
+        self.event_count = 0;
+    }
+
+    /// Slice of discrete key transitions recorded during the current frame.
+    pub fn key_events(&self) -> &[KeyEvent] {
+        &self.events[..self.event_count]
     }
 
     /// Return `true` while `code` is currently held down.
@@ -233,5 +291,21 @@ mod tests {
         assert!(!kb.is_key_down("KeyD"));
         assert!(kb.is_key_down("Space"));
         assert_eq!(kb.keys_pressed().collect::<Vec<_>>(), vec!["Space"]);
+    }
+
+    #[test]
+    fn key_events_record_down_and_up_transitions_in_order() {
+        let mut kb = KeyboardState::new();
+        kb.on_key_down("ArrowLeft");
+        kb.on_key_up("ArrowLeft");
+        assert!(kb.is_key_just_pressed("ArrowLeft"));
+        assert_eq!(kb.key_events().len(), 2);
+        assert_eq!(kb.key_events()[0].code(), "ArrowLeft");
+        assert!(kb.key_events()[0].pressed);
+        assert_eq!(kb.key_events()[1].code(), "ArrowLeft");
+        assert!(!kb.key_events()[1].pressed);
+        kb.end_tick();
+        assert!(!kb.is_key_just_pressed("ArrowLeft"));
+        assert!(kb.key_events().is_empty());
     }
 }

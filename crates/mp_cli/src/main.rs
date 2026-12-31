@@ -68,6 +68,7 @@ mod perceive_analysis;
 mod perceive_command;
 mod playtest_command;
 mod preview_server;
+mod process_diag;
 mod project;
 mod rewind_command;
 mod runner;
@@ -442,6 +443,9 @@ enum Command {
         skip_snap: bool,
         #[arg(long = "skip-matrix")]
         skip_matrix: bool,
+        /// Skip the `verify-levels` stage even when `levels/` is present.
+        #[arg(long = "skip-levels")]
+        skip_levels: bool,
         /// Pass `--no-default-features` to host `cargo clippy` and `cargo test` for ALSA-free Linux CI.
         #[arg(long = "no-audio")]
         no_audio: bool,
@@ -1560,6 +1564,9 @@ enum BuildCommand {
         /// Validate an existing staged web bundle directory (`mp_web.json`) without rebuilding.
         #[arg(long = "validate-only")]
         validate_only: bool,
+        /// Override `max_ticks_per_frame` written to the generated `mp_web.json`.
+        #[arg(long = "max-ticks-per-frame")]
+        max_ticks_per_frame: Option<u32>,
         #[arg(long)]
         json: bool,
         #[arg(long)]
@@ -1598,9 +1605,12 @@ enum BakeCommand {
         /// Optional Unicode preset (`ascii`, `latin1`, `cyrillic`, `arabic-forms`: glyph coverage only, no RTL bidi/shaping).
         #[arg(long)]
         preset: Option<String>,
-        /// Relative UTF-8 text file whose unique characters are added to the charset.
+        /// Relative or absolute UTF-8 text file whose unique characters are added to the charset.
         #[arg(long = "chars-file")]
         chars_file: Option<String>,
+        /// Fail with exit 1 if any requested glyph is missing from the font.
+        #[arg(long)]
+        strict: bool,
         /// Emit machine-readable JSON on stdout, including missing glyphs.
         #[arg(long)]
         json: bool,
@@ -1952,6 +1962,7 @@ fn main() -> ExitCode {
             expect_state,
             skip_snap,
             skip_matrix,
+            skip_levels,
             no_audio,
             json,
             verbose,
@@ -1965,6 +1976,7 @@ fn main() -> ExitCode {
             expect_state,
             skip_snap,
             skip_matrix,
+            skip_levels,
             no_audio,
             json,
             verbose,
@@ -2886,6 +2898,7 @@ fn main() -> ExitCode {
                 portal,
                 compress_assets,
                 validate_only,
+                max_ticks_per_frame,
                 json,
                 verbose,
             } => web_build::cmd_build_web(web_build::WebBuildOptions {
@@ -2901,6 +2914,7 @@ fn main() -> ExitCode {
                 portal,
                 compress_assets,
                 validate_only,
+                max_ticks_per_frame,
                 json_output: json,
                 verbose,
             }),
@@ -4208,8 +4222,13 @@ fn cmd_snap(
     if stats.non_background == 0 {
         // A blank frame means the scene rendered nothing: a scene/asset
         // problem (exit 1), never a toolchain failure.
+        let hint = if tick == 0 {
+            " (hint: tick 0 renders before the first fixed update; retry with --tick 1 or --run-init)"
+        } else {
+            ""
+        };
         let message = format!(
-            "rendered frame is blank ({width}x{height}, {} non-background px, {} colours)",
+            "rendered frame is blank ({width}x{height}, {} non-background px, {} colours){hint}",
             stats.non_background, stats.distinct_colours
         );
         if json_output {
@@ -5071,6 +5090,7 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             charset,
             preset,
             chars_file,
+            strict,
             json,
             verbose,
         } => bake_font_command::run(bake_font_command::BakeFontOptions {
@@ -5084,6 +5104,7 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             charset,
             preset,
             chars_file,
+            strict,
             json,
             verbose,
         }),

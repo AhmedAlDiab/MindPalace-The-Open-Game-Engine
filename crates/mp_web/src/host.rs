@@ -29,6 +29,7 @@ const IDLE_GAP: f64 = 1.0;
 pub(crate) struct FrameState {
     last_timestamp_ms: Option<f64>,
     accumulator: f64,
+    warned_slow_sim: bool,
 }
 
 impl FrameState {
@@ -36,6 +37,7 @@ impl FrameState {
         Self {
             last_timestamp_ms: None,
             accumulator: 0.0,
+            warned_slow_sim: false,
         }
     }
 
@@ -200,7 +202,10 @@ pub(crate) async fn run(
         }
 
         frame.accumulator += delta;
-        let max_ticks = options.max_ticks_per_frame.max(1) as usize;
+        let max_ticks = manifest
+            .max_ticks_per_frame
+            .unwrap_or(options.max_ticks_per_frame)
+            .max(1) as usize;
         let mut steps = 0usize;
         while frame.accumulator >= FIXED_DELTA && steps < max_ticks {
             app.step();
@@ -212,6 +217,16 @@ pub(crate) async fn run(
             steps += 1;
         }
         if frame.accumulator >= FIXED_DELTA {
+            if !frame.warned_slow_sim {
+                frame.warned_slow_sim = true;
+                let msg = format!(
+                    "mindpalace: slow simulation frame clamped at max_ticks_per_frame={max_ticks}; dropping accumulated ticks"
+                );
+                #[cfg(target_arch = "wasm32")]
+                web_sys::console::warn_1(&JsValue::from_str(&msg));
+                #[cfg(not(target_arch = "wasm32"))]
+                eprintln!("{msg}");
+            }
             frame.accumulator = 0.0;
         }
         crate::pointer_lock::sync_request(

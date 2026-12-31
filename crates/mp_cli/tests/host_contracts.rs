@@ -141,8 +141,8 @@ fn failed_format_rebuild_and_preview_shader_retain_working_pipeline() {
     );
 
     let swapped = r.shader_source().replace(
-        "return sampled * input.color_rgba;",
-        "return sampled.bgra * input.color_rgba;",
+        "return finalize_output(sampled * input.color_rgba);",
+        "return finalize_output(sampled.bgra * input.color_rgba);",
     );
     assert_ne!(swapped, r.shader_source());
     assert!(

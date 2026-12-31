@@ -205,7 +205,7 @@ pub(crate) fn record_engine_root_to(dir: &Path, file: &Path) -> Result<PathBuf, 
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|error| {
             format!(
-                "could not record engine root to {} (failed to create {}): {error}",
+                "could not record engine root to {} (failed to create {}): {error}; set XDG_CONFIG_HOME to a writable directory",
                 file.display(),
                 parent.display()
             )
@@ -215,7 +215,7 @@ pub(crate) fn record_engine_root_to(dir: &Path, file: &Path) -> Result<PathBuf, 
         std::path::absolute(dir).map_err(|error| format!("invalid engine root: {error}"))?;
     std::fs::write(file, format!("{}\n", absolute.display())).map_err(|error| {
         format!(
-            "could not record engine root to {} (write failed): {error}",
+            "could not record engine root to {} (write failed): {error}; set XDG_CONFIG_HOME to a writable directory",
             file.display()
         )
     })?;
@@ -323,6 +323,10 @@ mod tests {
         let err = record_engine_root_to(&engine, &target).unwrap_err();
         assert!(err.contains(&target.display().to_string()), "{err}");
         assert!(err.contains("failed to create"), "{err}");
+        assert!(
+            err.contains("set XDG_CONFIG_HOME to a writable directory"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

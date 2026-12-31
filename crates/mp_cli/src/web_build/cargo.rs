@@ -73,12 +73,24 @@ pub(crate) fn build_wasm(
         let log = cargo_failure_log(&stdout, &stderr);
         return Err(Failure::new(
             ErrorClass::Cargo,
-            format!("cargo build failed for package `{}`", plan.package),
+            format!(
+                "cargo build failed for package `{}` ({})",
+                plan.package,
+                crate::process_diag::failure_context(output.status)
+            ),
         )
         .with_excerpt(extract_rustc_excerpt(&log)));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    select_artifact(plan, &stdout)
+    let artifact = select_artifact(plan, &stdout)?;
+    const DEV_WASM_WARN_BYTES: u64 = 15 * 1024 * 1024;
+    if profile == WebBuildProfile::Dev && artifact.cargo_wasm_bytes > DEV_WASM_WARN_BYTES {
+        eprintln!(
+            "mp: warning: dev wasm artifact is {:.1} MiB (> 15 MiB); consider --release or --profile web",
+            artifact.cargo_wasm_bytes as f64 / (1024.0 * 1024.0)
+        );
+    }
+    Ok(artifact)
 }
 
 fn cargo_failure_log(stdout: &str, stderr: &str) -> String {

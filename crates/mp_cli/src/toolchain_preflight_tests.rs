@@ -52,6 +52,10 @@ fn warns_when_jre_present_without_javac() {
         sccache: None,
         shared_target_dir: None,
         ndk_llvm_error: None,
+        android_targets: vec![
+            "aarch64-linux-android".to_owned(),
+            "x86_64-linux-android".to_owned(),
+        ],
     };
     let warnings = extras.warnings();
     assert!(
@@ -76,6 +80,10 @@ fn warns_with_remediation_when_rustfmt_or_clippy_missing() {
         sccache: None,
         shared_target_dir: None,
         ndk_llvm_error: None,
+        android_targets: vec![
+            "aarch64-linux-android".to_owned(),
+            "x86_64-linux-android".to_owned(),
+        ],
     };
     assert!(
         extras
@@ -89,5 +97,23 @@ fn warns_with_remediation_when_rustfmt_or_clippy_missing() {
             .warnings()
             .iter()
             .any(|w| w.contains("rustup component add rustfmt clippy"))
+    );
+}
+
+#[test]
+fn android_target_preflight_reports_exact_rustup_command() {
+    let installed = vec!["aarch64-linux-android".to_owned()];
+    assert!(check_android_targets_with(&installed, crate::build_inputs::Abi::Arm64V8a).is_ok());
+    let err = check_android_targets_with(&installed, crate::build_inputs::Abi::X86_64)
+        .expect_err("missing x86_64 target should fail");
+    assert!(
+        err.contains("rustup target add x86_64-linux-android"),
+        "{err}"
+    );
+    let err_all = check_android_targets_with(&[], crate::build_inputs::Abi::All)
+        .expect_err("missing all targets should fail");
+    assert!(
+        err_all.contains("rustup target add aarch64-linux-android x86_64-linux-android"),
+        "{err_all}"
     );
 }

@@ -53,6 +53,7 @@ impl BuildReport {
                 "bundle_bytes": self.metrics.bundle_bytes,
                 "bundle_file_count": self.metrics.bundle_file_count,
                 "wasm_bindgen_version": self.version,
+                "wasi_imports": 0,
             });
             if self.no_shell {
                 payload["shell"] = json!(false);

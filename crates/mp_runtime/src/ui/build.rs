@@ -4,32 +4,35 @@ use mp_schema::{StackDirection, WidgetDef};
 use mp_ui::{UINode, UIStyle};
 
 use super::set::WidgetSet;
-use super::widgets::{SliderState, WidgetKind};
+#[path = "build_helpers.rs"]
+mod helpers;
+
+use self::helpers::{card_style, push_named, snapped_slider, widget_name};
+use super::widgets::WidgetKind;
 
 pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) -> UINode {
     let index = *cursor;
     let saturated = index == u16::MAX;
     *cursor = cursor.saturating_add(1);
-    if !saturated && let Some(name) = widget_name(def) {
+    let name = widget_name(def);
+    if !saturated && let Some(name) = name {
         widgets.register_name(name, index);
     }
     match def {
         WidgetDef::Stack(stack) => {
             if let Some(fill) = stack.fill
-                && let Some(widget) = widgets.push(WidgetKind::Panel, index)
+                && let Some(widget) = push_named(widgets, WidgetKind::Panel, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
-                slot.card = super::widgets::CardStyle {
-                    has_fill: true,
+                slot.card = card_style(
                     fill,
-                    corner_radius: stack.corner_radius.unwrap_or(0.0),
-                    has_border: stack.border.is_some(),
-                    border: stack.border.unwrap_or([0.0; 4]),
-                    border_width: stack.border_width.unwrap_or(0.0),
-                    shadow_offset: stack.shadow_offset.unwrap_or([0.0; 2]),
-                    shadow_feather: stack.shadow_feather,
-                    shadow_strength: stack.shadow_strength.unwrap_or(0.0),
-                };
+                    stack.corner_radius,
+                    stack.border,
+                    stack.border_width,
+                    stack.shadow_offset,
+                    stack.shadow_feather,
+                    stack.shadow_strength,
+                );
             }
             let mut style = match stack.direction {
                 StackDirection::Column => UIStyle::column(),
@@ -76,7 +79,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
         }
         WidgetDef::Button(button) => {
             let label = widgets.authored_label(&button.label);
-            if let Some(widget) = widgets.push(WidgetKind::Button, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::Button, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
                 slot.button.disabled = button.disabled;
@@ -99,7 +102,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
         }
         WidgetDef::Toggle(toggle) => {
             let label = widgets.authored_label(&toggle.label);
-            if let Some(widget) = widgets.push(WidgetKind::Toggle, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::Toggle, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
                 slot.toggle.on = toggle.on;
@@ -111,19 +114,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::new(style)
         }
         WidgetDef::Slider(slider) => {
-            if let Some(widget) = widgets.push(WidgetKind::Slider, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::Slider, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
-                let state = SliderState {
-                    value: slider.value,
-                    min: slider.min,
-                    max: slider.max,
-                    detents: slider.detents,
-                };
-                slot.slider = SliderState {
-                    value: state.snap(state.value),
-                    ..state
-                };
+                slot.slider = snapped_slider(slider.value, slider.min, slider.max, slider.detents);
             }
             let mut style =
                 UIStyle::sized(slider.width.unwrap_or(0.0), slider.height.unwrap_or(64.0));
@@ -131,7 +125,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::new(style)
         }
         WidgetDef::Scroll(scroll) => {
-            if let Some(widget) = widgets.push(WidgetKind::ScrollContainer, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::ScrollContainer, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
                 slot.scroll.max_offset = scroll.max_offset;
@@ -147,7 +141,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::with_children(style, children)
         }
         WidgetDef::Image(image) => {
-            if let Some(widget) = widgets.push(WidgetKind::Image, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::Image, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
                 slot.image.sprite.set(&image.sprite);
@@ -167,7 +161,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
         }
         WidgetDef::Modal(modal) => {
             let depth = widgets.modal_stack_mut().len();
-            widgets.push(WidgetKind::Modal, index);
+            push_named(widgets, WidgetKind::Modal, index, name);
             let children = modal
                 .children
                 .iter()
@@ -181,19 +175,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::with_children(UIStyle::column(), children)
         }
         WidgetDef::ProgressBar(def) => {
-            if let Some(widget) = widgets.push(WidgetKind::ProgressBar, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::ProgressBar, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
-                let state = SliderState {
-                    value: def.value,
-                    min: def.min,
-                    max: def.max,
-                    detents: 0,
-                };
-                slot.slider = SliderState {
-                    value: state.snap(state.value),
-                    ..state
-                };
+                slot.slider = snapped_slider(def.value, def.min, def.max, 0);
                 slot.show_value = def.show_value;
             }
             let mut style = UIStyle::sized(def.width.unwrap_or(0.0), def.height.unwrap_or(28.0));
@@ -201,19 +186,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::new(style)
         }
         WidgetDef::Gauge(def) => {
-            if let Some(widget) = widgets.push(WidgetKind::Gauge, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::Gauge, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
-                let state = SliderState {
-                    value: def.value,
-                    min: def.min,
-                    max: def.max,
-                    detents: 0,
-                };
-                slot.slider = SliderState {
-                    value: state.snap(state.value),
-                    ..state
-                };
+                slot.slider = snapped_slider(def.value, def.min, def.max, 0);
                 slot.show_value = def.show_value;
             }
             let mut style = UIStyle::sized(def.width.unwrap_or(0.0), def.height.unwrap_or(120.0));
@@ -222,7 +198,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
         }
         WidgetDef::Badge(def) => {
             let label = widgets.authored_label(&def.label);
-            if let Some(widget) = widgets.push(WidgetKind::Badge, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::Badge, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
                 slot.label = label;
@@ -233,20 +209,18 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
         }
         WidgetDef::GridLayout(grid) => {
             if let Some(fill) = grid.fill
-                && let Some(widget) = widgets.push(WidgetKind::Panel, index)
+                && let Some(widget) = push_named(widgets, WidgetKind::Panel, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
-                slot.card = super::widgets::CardStyle {
-                    has_fill: true,
+                slot.card = card_style(
                     fill,
-                    corner_radius: grid.corner_radius.unwrap_or(0.0),
-                    has_border: grid.border.is_some(),
-                    border: grid.border.unwrap_or([0.0; 4]),
-                    border_width: grid.border_width.unwrap_or(0.0),
-                    shadow_offset: grid.shadow_offset.unwrap_or([0.0; 2]),
-                    shadow_feather: grid.shadow_feather,
-                    shadow_strength: grid.shadow_strength.unwrap_or(0.0),
-                };
+                    grid.corner_radius,
+                    grid.border,
+                    grid.border_width,
+                    grid.shadow_offset,
+                    grid.shadow_feather,
+                    grid.shadow_strength,
+                );
             }
             let mut style = UIStyle::column();
             style.width = grid.width;
@@ -275,19 +249,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
             UINode::with_children(style, rows)
         }
         WidgetDef::RadialDial(def) => {
-            if let Some(widget) = widgets.push(WidgetKind::RadialDial, index)
+            if let Some(widget) = push_named(widgets, WidgetKind::RadialDial, index, name)
                 && let Some(slot) = widgets.slot_mut(widget)
             {
-                let state = SliderState {
-                    value: def.value,
-                    min: def.min,
-                    max: def.max,
-                    detents: def.detents,
-                };
-                slot.slider = SliderState {
-                    value: state.snap(state.value),
-                    ..state
-                };
+                slot.slider = snapped_slider(def.value, def.min, def.max, def.detents);
                 slot.show_value = def.show_value;
             }
             let mut style = UIStyle::sized(def.width.unwrap_or(0.0), def.height.unwrap_or(160.0));
@@ -297,19 +262,6 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
     }
 }
 
-fn widget_name(def: &WidgetDef) -> Option<&str> {
-    match def {
-        WidgetDef::Stack(d) => d.name.as_deref(),
-        WidgetDef::Text(d) => d.name.as_deref(),
-        WidgetDef::Button(d) => d.name.as_deref(),
-        WidgetDef::Toggle(d) => d.name.as_deref(),
-        WidgetDef::Slider(d) => d.name.as_deref(),
-        WidgetDef::Scroll(d) => d.name.as_deref(),
-        WidgetDef::Image(d) => d.name.as_deref(),
-        WidgetDef::Modal(d) => d.name.as_deref(),
-        WidgetDef::ProgressBar(d) | WidgetDef::Gauge(d) => d.name.as_deref(),
-        WidgetDef::Badge(d) => d.name.as_deref(),
-        WidgetDef::GridLayout(d) => d.name.as_deref(),
-        WidgetDef::RadialDial(d) => d.name.as_deref(),
-    }
-}
+#[cfg(test)]
+#[path = "build_tests.rs"]
+mod tests;

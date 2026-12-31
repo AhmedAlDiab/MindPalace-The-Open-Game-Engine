@@ -197,6 +197,8 @@ fn generate_manifest(
         billing: false,
         play_games: false,
         backend: mp_web::WebBackend::Auto,
+        max_ticks_per_frame: web.max_ticks_per_frame,
+        catch_up: web.catch_up,
         assets: assets.clone(),
     };
     if let Err(error) = manifest.validate(&options) {

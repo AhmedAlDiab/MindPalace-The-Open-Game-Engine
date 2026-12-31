@@ -1,7 +1,7 @@
 //! Playable vertical-slice starter game (`{ident}`).
 //! Title -> Playing -> GameOver, touch steering, versioned save, rewarded ad hook.
-use std::cell::RefCell;
 use mp_runtime::prelude::*;
+use std::cell::RefCell;
 
 thread_local! {
     static SLICE_STATE: RefCell<SliceState> = RefCell::new(SliceState::new());
@@ -208,7 +208,10 @@ fn sync_scene(app: &mut GameApp, state: &SliceState) {
         (3u64, state.star_x, state.star_y),
         (4u64, state.hazard_x, state.hazard_y),
     ] {
-        if let Ok(mut tf) = app.world_mut().get::<&mut mp_schema::Transform>(StableId::new(id)) {
+        if let Ok(mut tf) = app
+            .world_mut()
+            .get::<&mut mp_schema::Transform>(StableId::new(id))
+        {
             tf.x = x;
             tf.y = y;
         }
@@ -261,7 +264,10 @@ mod tests {
             panic!("expected read request");
         };
         let reply = match disk.get(&key) {
-            Some(value) => mp_platform::storage::StorageReply::Value { key, value: value.clone() },
+            Some(value) => mp_platform::storage::StorageReply::Value {
+                key,
+                value: value.clone(),
+            },
             None => mp_platform::storage::StorageReply::Missing { key },
         };
         app2.apply_storage_reply(reply);

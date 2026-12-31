@@ -73,10 +73,22 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
         ));
     }
     let scripting_probe = super::toolchain::probe_wasi_sdk();
-    let (wasi_installed, wasi_path, wasi_error) = match &scripting_probe {
-        Ok(tc) => (true, Some(tc.root.display().to_string()), None),
-        Err(message) => (false, None, Some(message.clone())),
+    let (wasi_installed, wasi_path, wasi_major, wasi_error) = match &scripting_probe {
+        Ok(tc) => (
+            true,
+            Some(tc.root.display().to_string()),
+            tc.major_version,
+            None,
+        ),
+        Err(message) => (false, None, None, Some(message.clone())),
     };
+    if let Some(major) = wasi_major
+        && major > 34
+    {
+        warnings.push(format!(
+            "detected wasi-sdk major version {major} (> tested 34.0); newer versions may emit unwanted wasi_snapshot_preview1 imports"
+        ));
+    }
     if project_is_scripted && !wasi_installed {
         warnings.push(format!(
             "wasi-sdk unavailable for scripted web build: {}",

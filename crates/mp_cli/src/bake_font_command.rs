@@ -21,6 +21,7 @@ pub struct BakeFontOptions {
     pub charset: String,
     pub preset: Option<String>,
     pub chars_file: Option<String>,
+    pub strict: bool,
     pub json: bool,
     pub verbose: bool,
 }
@@ -66,6 +67,26 @@ pub fn run(opts: BakeFontOptions) -> Result<u8, CliError> {
     if let Some(msg) = check_budgets(report.glyphs, total_bytes, opts.max_glyphs, opts.max_bytes) {
         return fail_budget(&opts, msg, report.glyphs, total_bytes);
     }
+    if opts.strict && !report.missing.is_empty() {
+        let missing: String = report.missing.iter().collect();
+        let message = format!(
+            "strict font bake failed: {} missing glyph(s): {missing:?}",
+            report.missing.len()
+        );
+        if opts.json {
+            print_json_with(
+                &json!({
+                    "ok": false,
+                    "exit_code": EXIT_VALIDATION,
+                    "error": message,
+                    "missing": report.missing,
+                }),
+                opts.verbose,
+            );
+            return Ok(EXIT_VALIDATION);
+        }
+        return Err(CliError::validation(message));
+    }
     if opts.json {
         print_json_with(
             &json!({
@@ -85,7 +106,10 @@ pub fn run(opts: BakeFontOptions) -> Result<u8, CliError> {
     }
     if !report.missing.is_empty() {
         let missing: String = report.missing.iter().collect();
-        eprintln!("mp: font has no glyphs for: {missing:?}");
+        eprintln!(
+            "mp: WARNING — {} missing glyph(s) not present in font: {missing:?}",
+            report.missing.len()
+        );
     }
     println!(
         "baked {} glyphs into a {}x{} MSDF atlas",

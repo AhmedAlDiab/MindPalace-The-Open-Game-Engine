@@ -48,6 +48,12 @@ pub struct WebSection {
     /// Compress `.rgba` assets into `.rgba.gz` during multi-file web staging.
     #[serde(default)]
     pub compress_assets: bool,
+    /// Optional per-frame fixed-tick cap emitted to `mp_web.json`.
+    #[serde(default)]
+    pub max_ticks_per_frame: Option<u32>,
+    /// Whether the web host may catch up dropped fixed ticks on slow frames.
+    #[serde(default)]
+    pub catch_up: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]

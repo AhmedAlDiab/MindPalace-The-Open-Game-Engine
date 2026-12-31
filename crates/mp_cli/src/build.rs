@@ -229,6 +229,8 @@ pub fn cmd_build_android(
     )?;
     let validated_ndk = crate::android_toolchain::validate_ndk_for(&android_dir)
         .map_err(|message| report_failure(ErrorClass::Toolchain, message))?;
+    crate::toolchain_preflight::check_android_targets(options.abi)
+        .map_err(|message| report_failure(ErrorClass::Toolchain, message))?;
     let gradle = locate_gradle(&android_dir)
         .map_err(|error| report_failure(ErrorClass::Toolchain, error.message))?;
     let _output_lock = lock_build_outputs(&android_dir)?;

@@ -85,6 +85,12 @@ pub struct BundleManifest {
     #[serde(default)]
     /// Backend.
     pub backend: WebBackend,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Optional per-frame fixed-tick cap overriding host defaults.
+    pub max_ticks_per_frame: Option<u32>,
+    #[serde(default)]
+    /// Whether the host may catch up dropped fixed ticks on slow frames.
+    pub catch_up: bool,
     /// Assets.
     pub assets: Vec<String>,
 }
@@ -127,6 +133,9 @@ impl BundleManifest {
         }
         if options.max_ticks_per_frame == 0 {
             return Err("WebOptions.max_ticks_per_frame must be at least 1".to_owned());
+        }
+        if self.max_ticks_per_frame == Some(0) {
+            return Err("manifest max_ticks_per_frame must be at least 1".to_owned());
         }
         if options.backend != WebBackend::Auto
             && self.backend != WebBackend::Auto

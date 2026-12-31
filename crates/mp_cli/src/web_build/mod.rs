@@ -24,6 +24,7 @@ mod toolchain;
 mod url_scan;
 pub(crate) mod validate;
 mod validate_single;
+mod wasi_scan;
 mod wasm_mem;
 
 use std::fs;
@@ -51,6 +52,7 @@ pub(crate) struct WebBuildOptions<'a> {
     pub(crate) portal: PortalTarget,
     pub(crate) compress_assets: bool,
     pub(crate) validate_only: bool,
+    pub(crate) max_ticks_per_frame: Option<u32>,
     pub(crate) json_output: bool,
     pub(crate) verbose: bool,
 }
@@ -58,9 +60,6 @@ pub(crate) struct WebBuildOptions<'a> {
 pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
     if opts.validate_only {
         let mut conflicts = Vec::new();
-        if opts.out.is_some() {
-            conflicts.push("--out");
-        }
         if opts.package.is_some() {
             conflicts.push("--package");
         }
@@ -98,7 +97,12 @@ pub(crate) fn cmd_build_web(opts: WebBuildOptions<'_>) -> Result<u8, CliError> {
             }
             return Ok(1);
         }
-        return validate::run(opts.path, opts.portal, opts.json_output, opts.verbose);
+        return validate::run(
+            opts.out.unwrap_or(opts.path),
+            opts.portal,
+            opts.json_output,
+            opts.verbose,
+        );
     }
     match build_web(&opts) {
         Ok(report) => {
@@ -143,7 +147,16 @@ fn build_web(opts: &WebBuildOptions<'_>) -> Result<BuildReport, Failure> {
         .playable
         .then(|| opts.max_bytes.unwrap_or(PLAYABLE_DEFAULT_MAX_BYTES));
 
-    let plan = project::preflight(opts.path, opts.package)?;
+    let mut plan = project::preflight(opts.path, opts.package)?;
+    if let Some(max_ticks) = opts.max_ticks_per_frame {
+        if max_ticks == 0 {
+            return Err(Failure::new(
+                ErrorClass::Usage,
+                "--max-ticks-per-frame must be at least 1",
+            ));
+        }
+        plan.manifest.max_ticks_per_frame = Some(max_ticks);
+    }
     let pkg_dir = plan.manifest_path.parent().unwrap_or(&plan.root);
     bindgen::verify_single_wasm_start(pkg_dir)?;
     let target = resolve_out(&plan.root, opts.out)?;
@@ -274,6 +287,8 @@ fn stage_and_publish(
         compress_assets,
     )?;
     let staged_wasm_path = stage.join(format!("{}_bg.wasm", plan.out_name));
+    let staged_js_path = stage.join(format!("{}.js", plan.out_name));
+    wasi_scan::verify_bundle_no_wasi(&staged_wasm_path, &staged_js_path)?;
     let staged_wasm = fs::read(&staged_wasm_path).map_err(|error| {
         Failure::new(
             ErrorClass::Publish,

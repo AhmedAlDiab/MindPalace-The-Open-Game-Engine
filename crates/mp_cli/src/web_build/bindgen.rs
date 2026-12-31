@@ -77,7 +77,11 @@ pub(crate) fn run_bindgen(artifact: &Path, out_name: &str, stage: &Path) -> Resu
         let excerpt = excerpt_from(&format!("{stderr}\n{stdout}"));
         return Err(Failure::new(
             ErrorClass::Bindgen,
-            format!("wasm-bindgen failed for {}", artifact.display()),
+            format!(
+                "wasm-bindgen failed for {} ({})",
+                artifact.display(),
+                crate::process_diag::failure_context(output.status)
+            ),
         )
         .with_excerpt(excerpt));
     }

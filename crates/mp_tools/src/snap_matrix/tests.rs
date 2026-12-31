@@ -129,3 +129,40 @@ fn panel_container_wrapping_children_emits_zero_overlap_violations() {
         "container panel must not trigger overlap with children: {violations:?}"
     );
 }
+
+#[test]
+fn overlapping_sibling_buttons_still_trigger_overlap() {
+    let btn = |target: &str, rect: [f32; 4]| WidgetAuditInput {
+        target: target.into(),
+        rect,
+        truncated: false,
+        overflowed: false,
+        out_of_bounds: false,
+        interactive: true,
+        container: false,
+        disabled: false,
+        has_label: false,
+        font_px: 24.0,
+        surface_srgb: [0.1, 0.1, 0.1, 1.0],
+        text_srgb: [1.0, 1.0, 1.0, 1.0],
+        bg_srgb: [0.0, 0.0, 0.0, 1.0],
+    };
+    let widgets = [
+        btn("btn_a", [20.0, 20.0, 200.0, 160.0]),
+        btn("btn_b", [100.0, 60.0, 200.0, 160.0]),
+    ];
+    let violations = collect_matrix_violations(
+        &widgets,
+        &[],
+        [1080.0, 2400.0],
+        DEFAULT_PROFILES[1],
+        1.0,
+        0.0,
+    );
+    assert!(
+        violations.iter().any(|v| v.kind == "overlap"
+            && v.target == "btn_a"
+            && v.other.as_deref() == Some("btn_b")),
+        "overlapping sibling buttons must trigger overlap: {violations:?}"
+    );
+}

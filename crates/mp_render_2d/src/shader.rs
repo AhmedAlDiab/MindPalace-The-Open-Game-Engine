@@ -205,6 +205,26 @@ fn nine_slice_uv(input: VsOut) -> vec2<f32> {
     return vec2<f32>(u, v);
 }
 
+fn linear_to_srgb_channel(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.0031308) {
+        return 12.92 * x;
+    }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+fn finalize_output(color: vec4<f32>) -> vec4<f32> {
+    if (viewport.params.w > 0.5) {
+        return vec4<f32>(
+            linear_to_srgb_channel(color.r),
+            linear_to_srgb_channel(color.g),
+            linear_to_srgb_channel(color.b),
+            color.a,
+        );
+    }
+    return color;
+}
+
 @fragment
 fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
     // Hoist textureSample and fwidth calls into uniform control flow before
@@ -263,18 +283,18 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
         if (input.border_color.a > 0.0) {
             let base = sampled * input.color_rgba;
             let flash_mix = clamp(input.border_color.a, 0.0, 1.0);
-            return vec4<f32>(mix(base.rgb, input.border_color.rgb, flash_mix), base.a);
+            return finalize_output(vec4<f32>(mix(base.rgb, input.border_color.rgb, flash_mix), base.a));
         }
-        return sampled * input.color_rgba;
+        return finalize_output(sampled * input.color_rgba);
     }
 
     if (mode == 2u) {
-        return sampled * input.color_rgba;
+        return finalize_output(sampled * input.color_rgba);
     }
 
     if (mode == 3u) {
         let alpha = smoothstep(-msdf_aa, msdf_aa, msdf_sd);
-        return vec4<f32>(input.color_rgba.rgb, input.color_rgba.a * alpha);
+        return finalize_output(vec4<f32>(input.color_rgba.rgb, input.color_rgba.a * alpha));
     }
 
     let aa = sdf_aa;
@@ -318,7 +338,7 @@ fn fs_main(input: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    return vec4<f32>(colour.rgb, alpha);
+    return finalize_output(vec4<f32>(colour.rgb, alpha));
 }
 "#;
 

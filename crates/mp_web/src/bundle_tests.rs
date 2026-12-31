@@ -12,6 +12,8 @@ fn manifest(assets: &[&str], scene: &str) -> BundleManifest {
         billing: false,
         play_games: false,
         backend: WebBackend::Auto,
+        max_ticks_per_frame: None,
+        catch_up: false,
         assets: assets.iter().map(|asset| (*asset).to_owned()).collect(),
     }
 }
@@ -187,6 +189,18 @@ fn manifest_validation_rejects_zero_max_ticks_per_frame() {
     assert!(error.contains("max_ticks_per_frame"), "{error}");
     options.max_ticks_per_frame = 1;
     assert_eq!(valid.validate(&options), Ok(()));
+
+    let mut bad_manifest = valid.clone();
+    bad_manifest.max_ticks_per_frame = Some(0);
+    assert!(
+        bad_manifest
+            .validate(&options)
+            .unwrap_err()
+            .contains("max_ticks_per_frame")
+    );
+    bad_manifest.max_ticks_per_frame = Some(8);
+    bad_manifest.catch_up = true;
+    assert_eq!(bad_manifest.validate(&options), Ok(()));
 }
 
 #[test]

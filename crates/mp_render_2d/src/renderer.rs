@@ -496,7 +496,8 @@ impl Renderer2D {
             self.flush_deferred(backend);
         }
 
-        let uniform = ViewportUniform::new(canvas, camera);
+        let mut uniform = ViewportUniform::new(canvas, camera);
+        uniform.params[3] = if self.format.is_srgb() { 0.0 } else { 1.0 };
         let viewport_offset = match self.alloc_viewport(backend) {
             Ok(offset) => offset,
             Err(error) => {

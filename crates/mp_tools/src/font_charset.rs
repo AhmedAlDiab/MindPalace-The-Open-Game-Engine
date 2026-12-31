@@ -87,32 +87,36 @@ pub fn extract_chars_from_text(text: &str) -> Result<Vec<char>, String> {
     Ok(set.into_iter().collect())
 }
 
-/// Read a containment-checked UTF-8 `--chars-file` and extract its unique scalars.
-pub fn extract_chars_from_file(root: &Path, relative: &str) -> Result<Vec<char>, String> {
-    let resolved = mp_platform::assets::resolve_within(root, root, relative)
-        .map_err(|err| format!("invalid --chars-file '{relative}': {err}"))?;
+/// Read a UTF-8 `--chars-file` (absolute or relative to `root`) and extract its unique scalars.
+pub fn extract_chars_from_file(root: &Path, path_arg: &str) -> Result<Vec<char>, String> {
+    let candidate = Path::new(path_arg);
+    let resolved = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
     let meta = std::fs::metadata(&resolved)
-        .map_err(|err| format!("could not stat '{relative}': {err}"))?;
+        .map_err(|err| format!("could not stat '{path_arg}': {err}"))?;
     if meta.len() > MAX_CHARS_FILE_BYTES as u64 {
         return Err(format!(
-            "--chars-file '{relative}' ({} B) exceeds limit of {MAX_CHARS_FILE_BYTES} B",
+            "--chars-file '{path_arg}' ({} B) exceeds limit of {MAX_CHARS_FILE_BYTES} B",
             meta.len()
         ));
     }
     let file = std::fs::File::open(&resolved)
-        .map_err(|err| format!("could not read UTF-8 '{relative}': {err}"))?;
+        .map_err(|err| format!("could not read UTF-8 '{path_arg}': {err}"))?;
     let mut bytes = Vec::new();
     file.take(MAX_CHARS_FILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|err| format!("could not read UTF-8 '{relative}': {err}"))?;
+        .map_err(|err| format!("could not read UTF-8 '{path_arg}': {err}"))?;
     if bytes.len() > MAX_CHARS_FILE_BYTES {
         return Err(format!(
-            "--chars-file '{relative}' ({} B) exceeds limit of {MAX_CHARS_FILE_BYTES} B",
+            "--chars-file '{path_arg}' ({} B) exceeds limit of {MAX_CHARS_FILE_BYTES} B",
             bytes.len()
         ));
     }
     let text = String::from_utf8(bytes).map_err(|_| {
-        format!("could not read UTF-8 '{relative}': stream did not contain valid UTF-8")
+        format!("could not read UTF-8 '{path_arg}': stream did not contain valid UTF-8")
     })?;
     extract_chars_from_text(&text)
 }
@@ -215,5 +219,18 @@ mod tests {
             .collect();
         let error = extract_chars_from_text(&text).unwrap_err();
         assert!(error.contains(&MAX_CHARSET_LEN.to_string()));
+    }
+
+    #[test]
+    fn extract_chars_from_file_accepts_absolute_path() {
+        let dir = std::env::temp_dir().join(format!("mp-chars-abs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("chars.txt");
+        std::fs::write(&file, "hello é\n").unwrap();
+        let chars = extract_chars_from_file(Path::new("."), file.to_str().unwrap()).unwrap();
+        assert!(chars.contains(&'é'));
+        assert!(chars.contains(&'h'));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

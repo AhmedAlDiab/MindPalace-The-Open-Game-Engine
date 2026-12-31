@@ -81,6 +81,28 @@ fn auto_generates_for_scriptless_and_scripted_and_honors_existing() {
     assert_eq!(honored.manifest.project_id, "com.custom.app");
     assert_eq!(honored.manifest.seed, 7);
     assert_eq!(honored.manifest.backend, mp_web::WebBackend::WebGl2);
+
+    let custom_web = crate::manifest::WebSection {
+        max_ticks_per_frame: Some(6),
+        catch_up: true,
+        ..Default::default()
+    };
+    let _ = fs::remove_file(dir.join("mp_web.json"));
+    let with_ticks = resolve_or_generate(
+        &dir,
+        "demo",
+        "com.example.demo".into(),
+        "scenes/main.scene.json",
+        2,
+        42,
+        false,
+        None,
+        Vec::new(),
+        &custom_web,
+    )
+    .unwrap();
+    assert_eq!(with_ticks.manifest.max_ticks_per_frame, Some(6));
+    assert!(with_ticks.manifest.catch_up);
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&sdir);
 }

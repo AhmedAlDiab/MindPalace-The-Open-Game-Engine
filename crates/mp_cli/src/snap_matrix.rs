@@ -257,8 +257,8 @@ mod tests {
         };
         let report = evaluate_profile(&mut app, (320, 240), SafeAreaInsets::ZERO, profile);
         assert!(
-            !report.violations.iter().any(|v| v.kind == "out_of_bounds"),
-            "hidden panel should not report out_of_bounds: {:?}",
+            report.violations.is_empty(),
+            "hidden panel should not report violations: {:?}",
             report.violations
         );
     }

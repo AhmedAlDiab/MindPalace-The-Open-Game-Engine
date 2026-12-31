@@ -14,6 +14,7 @@ pub(crate) struct WebScriptingToolchain {
     pub(crate) lib_dir: PathBuf,
     pub(crate) eh_lib_dir: PathBuf,
     pub(crate) builtins_dir: PathBuf,
+    pub(crate) major_version: Option<u32>,
 }
 
 impl WebScriptingToolchain {
@@ -121,6 +122,7 @@ fn inspect_root(root: &Path) -> Result<WebScriptingToolchain, String> {
             root.display()
         )
     })?;
+    let major_version = detect_wasi_sdk_major(root);
     Ok(WebScriptingToolchain {
         root: root.to_path_buf(),
         clang,
@@ -130,7 +132,28 @@ fn inspect_root(root: &Path) -> Result<WebScriptingToolchain, String> {
         lib_dir,
         eh_lib_dir,
         builtins_dir,
+        major_version,
     })
+}
+
+/// Best-effort detection of the `wasi-sdk` major version from `VERSION` or root directory name.
+pub(crate) fn detect_wasi_sdk_major(root: &Path) -> Option<u32> {
+    if let Ok(text) = fs::read_to_string(root.join("VERSION"))
+        && let Some(major) = parse_leading_u32(text.trim())
+    {
+        return Some(major);
+    }
+    let name = root.file_name()?.to_str()?;
+    name.strip_prefix("wasi-sdk-").and_then(parse_leading_u32)
+}
+
+fn parse_leading_u32(s: &str) -> Option<u32> {
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse::<u32>().ok()
+    }
 }
 
 fn find_builtins_dir(root: &Path) -> Option<PathBuf> {

@@ -138,6 +138,40 @@ fn nested_names_keep_forward_slashes() {
 }
 
 #[test]
+fn same_stem_in_different_subdirectories_do_not_collide() {
+    let dir = scratch("same-stem");
+    write_png(
+        &dir.join("tiles/gem.png"),
+        2,
+        2,
+        &solid(2, 2, [255, 0, 0, 255]),
+    );
+    write_png(
+        &dir.join("items/gem.png"),
+        2,
+        2,
+        &solid(2, 2, [0, 255, 0, 255]),
+    );
+    let report = bake_atlas_directory(&dir, dir.join("sheet"), &AtlasBakeOptions::default())
+        .expect("distinct relative paths must not collide");
+    assert_eq!(report.frame_count, 2);
+    let meta: AtlasMeta =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("sheet.atlas.json")).unwrap())
+            .unwrap();
+    assert!(
+        meta.frames.contains_key("tiles/gem"),
+        "{:?}",
+        meta.frames.keys()
+    );
+    assert!(
+        meta.frames.contains_key("items/gem"),
+        "{:?}",
+        meta.frames.keys()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn sprites_larger_than_max_size_fail_without_writing() {
     let dir = scratch("overflow");
     write_png(

@@ -43,19 +43,34 @@ pub(crate) fn run(
             );
         }
     };
-    let manifest_path = root.join(mp_web::DEFAULT_MANIFEST_PATH);
-    let has_manifest_file = manifest_path.is_file();
-    let html_opt = std::fs::read_to_string(root.join("index.html")).ok();
-    let is_single_file = html_opt.as_deref().is_some_and(looks_single_file);
+    let mut manifest_path = root.join(mp_web::DEFAULT_MANIFEST_PATH);
+    let mut has_manifest_file = manifest_path.is_file();
+    let mut html_opt = std::fs::read_to_string(root.join("index.html")).ok();
+    let mut is_single_file = html_opt.as_deref().is_some_and(looks_single_file);
+    let mut root = root;
+
+    if !has_manifest_file && !is_single_file {
+        let dist_web = root.join("dist").join("web");
+        if dist_web.join(mp_web::DEFAULT_MANIFEST_PATH).is_file() {
+            root = dist_web;
+            manifest_path = root.join(mp_web::DEFAULT_MANIFEST_PATH);
+            has_manifest_file = true;
+            html_opt = std::fs::read_to_string(root.join("index.html")).ok();
+            is_single_file = html_opt.as_deref().is_some_and(looks_single_file);
+        }
+    }
 
     if !has_manifest_file && !is_single_file {
         let msg = if root.join("mindpalace.toml").is_file() && html_opt.is_none() {
             format!(
-                "could not read {} (this looks like a project root; pass the built web bundle directory, e.g. dist/web)",
+                "could not read {} (this looks like a project root; expected bundle directory (e.g. dist/web))",
                 manifest_path.display()
             )
         } else {
-            format!("could not read {}", manifest_path.display())
+            format!(
+                "could not read {}; expected bundle directory (e.g. dist/web)",
+                manifest_path.display()
+            )
         };
         return emit_err(EXIT_INVALID_PATH, dir, &[msg], json_output, verbose);
     }
@@ -152,6 +167,11 @@ fn validate_multifile(
                 let wasm_rel = format!("{stem}_bg.wasm");
                 check_asset(root, entry, errors);
                 check_asset(root, &wasm_rel, errors);
+                let wasm_bytes = std::fs::read(root.join(&wasm_rel)).unwrap_or_default();
+                let js_text = std::fs::read_to_string(root.join(entry)).unwrap_or_default();
+                if let Err(msg) = super::wasi_scan::verify_no_wasi_imports(&wasm_bytes, &js_text) {
+                    errors.push(msg);
+                }
             }
             None => errors.push("index.html: missing module import './<name>.js'".to_owned()),
         }
@@ -283,6 +303,47 @@ mod tests {
 
         let code = run(&bundle, PortalTarget::None, false, false).unwrap();
         assert_eq!(code, 0);
+        let _ = std::fs::remove_dir_all(&bundle);
+    }
+
+    #[test]
+    fn validate_only_rejects_folder_bundle_importing_wasi_snapshot_preview1() {
+        let bundle = std::env::temp_dir().join(format!("mp-web-val-wasi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bundle);
+        std::fs::create_dir_all(bundle.join("scenes")).unwrap();
+        std::fs::write(bundle.join("scenes/main.scene.json"), "{}").unwrap();
+        std::fs::write(bundle.join("game.js"), "export default async function() {}").unwrap();
+        let mod_name = b"wasi_snapshot_preview1";
+        let sym = b"poll_oneoff";
+        let mut import_sec = vec![1u8, mod_name.len() as u8];
+        import_sec.extend_from_slice(mod_name);
+        import_sec.push(sym.len() as u8);
+        import_sec.extend_from_slice(sym);
+        import_sec.extend_from_slice(&[0u8, 0u8]);
+        let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+        wasm.push(2u8);
+        wasm.push(import_sec.len() as u8);
+        wasm.extend_from_slice(&import_sec);
+        std::fs::write(bundle.join("game_bg.wasm"), wasm).unwrap();
+        std::fs::write(
+            bundle.join("index.html"),
+            "<!doctype html><html><head><link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg viewBox='0 0 16 16'%3E%3C/svg%3E\"></head><body><script type=\"module\">import('./game.js');</script></body></html>",
+        )
+        .unwrap();
+        let manifest = json!({
+            "format": mp_web::MANIFEST_FORMAT,
+            "project_id": "com.example.valwasi",
+            "scene": "scenes/main.scene.json",
+            "assets": ["scenes/main.scene.json"],
+        });
+        std::fs::write(
+            bundle.join(mp_web::DEFAULT_MANIFEST_PATH),
+            serde_json::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        let code = run(&bundle, PortalTarget::None, false, false).unwrap();
+        assert_eq!(code, EXIT_VALIDATION_FAILED);
         let _ = std::fs::remove_dir_all(&bundle);
     }
 }

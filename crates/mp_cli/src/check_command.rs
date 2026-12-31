@@ -22,6 +22,7 @@ pub(crate) struct Options {
     pub expect_state: Option<PathBuf>,
     pub skip_snap: bool,
     pub skip_matrix: bool,
+    pub skip_levels: bool,
     pub no_audio: bool,
     pub json: bool,
     pub verbose: bool,
@@ -373,6 +374,55 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         );
     }
 
+    if options.skip_levels {
+        recorded_skips.push("verify-levels");
+        stages.push(json!({
+            "name": "verify-levels",
+            "skipped": true,
+            "reason": "--skip-levels requested",
+        }));
+    } else if manifest_root.join("levels").is_dir() {
+        let level_args = vec![
+            "verify-levels".to_owned(),
+            "--json".to_owned(),
+            path_arg(manifest_root),
+        ];
+        let levels = run_cli_stage("verify-levels", &level_args)?;
+        let skipped = levels.value.get("skipped").and_then(Value::as_bool) == Some(true);
+        if skipped {
+            recorded_skips.push("verify-levels");
+            let reason = levels
+                .value
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("no compiled level solver");
+            stages.push(json!({
+                "name": "verify-levels",
+                "skipped": true,
+                "reason": reason,
+            }));
+        } else {
+            let levels_ok = levels.code == 0 && levels.value["ok"] == true;
+            stages.push(stage_summary(
+                "verify-levels",
+                &levels,
+                levels_ok,
+                options.verbose,
+            ));
+            if !levels_ok {
+                return finish(
+                    &options,
+                    stages,
+                    &recorded_skips,
+                    &warnings,
+                    levels.code_or_validation(),
+                    ui_problems,
+                    None,
+                );
+            }
+        }
+    }
+
     finish(
         &options,
         stages,
@@ -563,7 +613,7 @@ fn finish(
     if options.json {
         crate::print_json_with(&report, options.verbose);
     } else {
-        println!("mp check: {}", if code == 0 { "ok" } else { "failed" });
+        println!("{}", summary_line(code, recorded_skips));
         if code != 0 {
             for stage in &stages {
                 if stage["ok"] == false
@@ -586,10 +636,35 @@ fn finish(
     }
 }
 
+fn summary_line(code: u8, recorded_skips: &[&str]) -> String {
+    if code != 0 {
+        return "mp check: failed".to_owned();
+    }
+    if recorded_skips.is_empty() {
+        "mp check: ok".to_owned()
+    } else {
+        format!(
+            "mp check: ok ({} skipped: {})",
+            recorded_skips.len(),
+            recorded_skips.join(", ")
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rust_tools::TestCounts;
+
+    #[test]
+    fn summary_line_lists_skipped_stages() {
+        assert_eq!(summary_line(0, &[]), "mp check: ok");
+        assert_eq!(
+            summary_line(0, &["luau_analyze"]),
+            "mp check: ok (1 skipped: luau_analyze)"
+        );
+        assert_eq!(summary_line(1, &["luau_analyze"]), "mp check: failed");
+    }
 
     #[test]
     fn failed_cargo_stage_includes_exact_invocation_command() {

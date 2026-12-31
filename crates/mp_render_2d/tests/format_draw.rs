@@ -17,8 +17,8 @@ fn mismatched_draw_retains_shader_and_texture() {
     .unwrap();
     let slot = r.register_texture(h.backend_mut(), texture.id).unwrap();
     let source = r.shader_source().replace(
-        "return sampled * input.color_rgba;",
-        "return sampled.bgra * input.color_rgba;",
+        "return finalize_output(sampled * input.color_rgba);",
+        "return finalize_output(sampled.bgra * input.color_rgba);",
     );
     assert_ne!(source, r.shader_source(), "shader replacement must apply");
     assert!(r.set_shader(h.backend_mut(), &source));

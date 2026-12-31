@@ -313,6 +313,9 @@ pub struct SurfaceState {
     pub surface: wgpu::Surface<'static>,
     /// Config.
     pub config: wgpu::SurfaceConfiguration,
+    /// Texture view format used when rendering to swapchain frames (sRGB view
+    /// over a linear surface when supported, otherwise `config.format`).
+    pub view_format: wgpu::TextureFormat,
 }
 
 /// The resources a frame recorder may use.
@@ -485,16 +488,21 @@ impl RenderManager {
                 "GPU context missing while attaching surface".into(),
             ));
         };
-        let config = configure_surface(&surface, gpu, width, height, None)?;
+        let (config, view_format) = configure_surface(&surface, gpu, width, height, None)?;
 
-        self.pipelines.register(config.format);
+        self.pipelines.register(view_format);
         log::info!(
-            "surface initialised {}x{} format={:?}",
+            "surface initialised {}x{} format={:?} view_format={:?}",
             config.width,
             config.height,
-            config.format
+            config.format,
+            view_format
         );
-        self.surface = Some(SurfaceState { surface, config });
+        self.surface = Some(SurfaceState {
+            surface,
+            config,
+            view_format,
+        });
         Ok(())
     }
 
@@ -548,12 +556,12 @@ impl RenderManager {
             height,
             Some(surface_state.config.format),
         ) {
-            Ok(config) => {
-                let changed =
-                    (config.format != surface_state.config.format).then_some(config.format);
-                self.pipelines.register(config.format);
+            Ok((config, view_format)) => {
+                let changed = (view_format != surface_state.view_format).then_some(view_format);
+                self.pipelines.register(view_format);
                 surface_state.config = config;
-                log::debug!("surface reconfigured {width}x{height}");
+                surface_state.view_format = view_format;
+                log::debug!("surface reconfigured {width}x{height} view_format={view_format:?}");
                 match changed {
                     Some(format) => ReconfigureOutcome::FormatChanged(format),
                     None => ReconfigureOutcome::Unchanged,
@@ -711,14 +719,20 @@ impl RenderManager {
         };
 
         let config = &surface_state.config;
-        let format = backend_wgpu_convert::from_wgpu_format(config.format);
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view_format = surface_state.view_format;
+        let format = backend_wgpu_convert::from_wgpu_format(view_format);
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(view_format),
+            ..Default::default()
+        });
         self.frame_cmd.reset();
         if clear_first {
-            self.frame_cmd
-                .clear_color(RenderTargetRef::Surface, self.clear_color);
+            let clear = if format.is_srgb() {
+                self.clear_color
+            } else {
+                encode_clear_color_srgb(self.clear_color)
+            };
+            self.frame_cmd.clear_color(RenderTargetRef::Surface, clear);
         }
         record(
             backend,
@@ -767,7 +781,7 @@ impl RenderManager {
     pub fn surface_texture_format(&self) -> Option<TextureFormat> {
         self.surface
             .as_ref()
-            .map(|state| backend_wgpu_convert::from_wgpu_format(state.config.format))
+            .map(|state| backend_wgpu_convert::from_wgpu_format(state.view_format))
     }
 
     /// Acquire the swapchain frame, submit a recorded [`CommandList`] resolving
@@ -803,9 +817,10 @@ impl RenderManager {
                 return FrameStatus::Skipped;
             }
         };
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(surface_state.view_format),
+            ..Default::default()
+        });
         if let Err(error) = backend.submit_with_surface(list, &view) {
             log::error!("command list submission failed: {error}");
             return FrameStatus::Skipped;
@@ -876,7 +891,7 @@ fn configure_surface(
     width: u32,
     height: u32,
     current: Option<wgpu::TextureFormat>,
-) -> Result<wgpu::SurfaceConfiguration, RenderError> {
+) -> Result<(wgpu::SurfaceConfiguration, wgpu::TextureFormat), RenderError> {
     // Capabilities must be re-queried: a new native window can support a
     // different set of formats/present modes than the old one.
     let capabilities = surface.get_capabilities(&gpu.adapter);
@@ -887,6 +902,12 @@ fn configure_surface(
         return Err(RenderError::NoCompatibleFormat);
     }
     let format = choose_format(&capabilities, current).ok_or(RenderError::NoCompatibleFormat)?;
+    let supports_view_formats = gpu
+        .adapter
+        .get_downlevel_capabilities()
+        .flags
+        .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
+    let (view_format, view_formats) = resolve_surface_view_format(format, supports_view_formats);
     let present_mode = capabilities
         .present_modes
         .iter()
@@ -909,7 +930,7 @@ fn configure_surface(
         height: height.clamp(1, max_dim),
         present_mode,
         alpha_mode,
-        view_formats: Vec::new(),
+        view_formats,
         desired_maximum_frame_latency: 2,
     };
     surface.configure(&gpu.device, &config);
@@ -918,7 +939,51 @@ fn configure_surface(
             "GPU device lost while configuring the surface".into(),
         ));
     }
-    Ok(config)
+    Ok((config, view_format))
+}
+
+/// Choose the swapchain texture view format and `view_formats` list.
+///
+/// Browser WebGPU surfaces commonly advertise only linear `Bgra8Unorm` /
+/// `Rgba8Unorm`; when `SURFACE_VIEW_FORMATS` is supported we request an sRGB
+/// view so shader output matches native `Rgba8UnormSrgb` targets without
+/// darkening authored colours by `^2.2`.
+pub(crate) fn resolve_surface_view_format(
+    format: wgpu::TextureFormat,
+    supports_view_formats: bool,
+) -> (wgpu::TextureFormat, Vec<wgpu::TextureFormat>) {
+    if !is_srgb(format)
+        && supports_view_formats
+        && matches!(
+            format,
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+        )
+    {
+        let srgb = format.add_srgb_suffix();
+        (srgb, vec![srgb])
+    } else {
+        (format, Vec::new())
+    }
+}
+
+/// Apply the exact IEC 61966-2-1 linear-to-sRGB transfer to one channel in `[0, 1]`.
+pub(crate) fn linear_to_srgb_channel(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Encode a linear clear color as sRGB when clearing a non-sRGB swapchain view.
+fn encode_clear_color_srgb(color: Color) -> Color {
+    Color::new(
+        linear_to_srgb_channel(color.r),
+        linear_to_srgb_channel(color.g),
+        linear_to_srgb_channel(color.b),
+        color.a,
+    )
 }
 
 fn choose_format(
@@ -1078,6 +1143,39 @@ mod tests {
         assert!(is_srgb(wgpu::TextureFormat::Rgba8UnormSrgb));
         assert!(is_srgb(wgpu::TextureFormat::Bgra8UnormSrgb));
         assert!(!is_srgb(wgpu::TextureFormat::Rgba8Unorm));
+    }
+
+    #[test]
+    fn resolve_surface_view_format_prefers_srgb_when_supported() {
+        let (vf, vfs) = resolve_surface_view_format(wgpu::TextureFormat::Bgra8Unorm, true);
+        assert_eq!(vf, wgpu::TextureFormat::Bgra8UnormSrgb);
+        assert_eq!(vfs, vec![wgpu::TextureFormat::Bgra8UnormSrgb]);
+
+        let (vf, vfs) = resolve_surface_view_format(wgpu::TextureFormat::Rgba8Unorm, false);
+        assert_eq!(vf, wgpu::TextureFormat::Rgba8Unorm);
+        assert!(vfs.is_empty());
+
+        let (vf, vfs) = resolve_surface_view_format(wgpu::TextureFormat::Rgba8UnormSrgb, true);
+        assert_eq!(vf, wgpu::TextureFormat::Rgba8UnormSrgb);
+        assert!(vfs.is_empty());
+    }
+
+    #[test]
+    fn linear_to_srgb_matches_authored_hex_within_tolerance() {
+        let srgb_to_linear = |u: u8| -> f32 {
+            let c = f32::from(u) / 255.0;
+            if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        for (ch, authored) in [("r", 54u8), ("g", 51u8), ("b", 64u8)] {
+            let lin = srgb_to_linear(authored);
+            let enc = (linear_to_srgb_channel(lin) * 255.0).round() as u8;
+            let diff = enc.abs_diff(authored);
+            assert!(diff <= 3, "channel {ch}: got {enc}, expected {authored}");
+        }
     }
 
     #[test]

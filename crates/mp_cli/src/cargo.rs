@@ -180,11 +180,8 @@ pub fn run_with_profile(
         return Err(CliError {
             code,
             message: format!(
-                "{program} run exited {} (mapped to exit {code}) without writing a JSON report containing exactly one object{}",
-                output
-                    .status
-                    .code()
-                    .map_or_else(|| "without status".to_owned(), |raw| raw.to_string()),
+                "{program} run failed ({}; mapped to exit {code}) without writing a JSON report containing exactly one object{}",
+                crate::process_diag::failure_context(output.status),
                 stderr_excerpt(&output.stderr, root),
             ),
             report: None,

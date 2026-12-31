@@ -46,6 +46,7 @@ pub(crate) struct DoctorExtras {
     pub sccache: Option<String>,
     pub shared_target_dir: Option<String>,
     pub ndk_llvm_error: Option<String>,
+    pub android_targets: Vec<String>,
 }
 
 impl DoctorExtras {
@@ -80,6 +81,15 @@ impl DoctorExtras {
         if let Some(err) = &self.ndk_llvm_error {
             out.push(err.clone());
         }
+        let missing_targets =
+            missing_android_targets_for(&self.android_targets, crate::build_inputs::Abi::All);
+        if !missing_targets.is_empty() {
+            out.push(format!(
+                "missing Android rustup target(s) {}; run `rustup target add {}`",
+                missing_targets.join(", "),
+                missing_targets.join(" ")
+            ));
+        }
         if !self.jdk_ok {
             if self.java.is_some() && self.jdk.is_none() {
                 out.push(
@@ -106,6 +116,7 @@ impl DoctorExtras {
         self.linux.insert_json(report);
         report["sccache"] = json!(self.sccache);
         report["shared_target_dir"] = json!(self.shared_target_dir);
+        report["android_targets"] = json!(self.android_targets);
     }
 }
 
@@ -155,6 +166,7 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
     let ndk_llvm_error = crate::android_toolchain::ndk()
         .filter(|path| path.is_dir())
         .and_then(|path| crate::android_toolchain::probe_ndk_llvm_tools(&path).err());
+    let android_targets = installed_android_targets();
     DoctorExtras {
         rustfmt,
         clippy,
@@ -167,6 +179,7 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
         sccache,
         shared_target_dir,
         ndk_llvm_error,
+        android_targets,
     }
 }
 
@@ -261,6 +274,68 @@ fn fnv1a_hex(bytes: &[u8]) -> String {
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{hash:016x}")
+}
+
+/// Required Rust target triples for an Android [`crate::build_inputs::Abi`].
+pub(crate) fn required_android_targets(abi: crate::build_inputs::Abi) -> &'static [&'static str] {
+    match abi {
+        crate::build_inputs::Abi::Arm64V8a => &["aarch64-linux-android"],
+        crate::build_inputs::Abi::X86_64 => &["x86_64-linux-android"],
+        crate::build_inputs::Abi::All => &["aarch64-linux-android", "x86_64-linux-android"],
+    }
+}
+
+/// Return the missing Android Rust target triples from `installed`.
+pub(crate) fn missing_android_targets_for(
+    installed: &[String],
+    abi: crate::build_inputs::Abi,
+) -> Vec<&'static str> {
+    required_android_targets(abi)
+        .iter()
+        .copied()
+        .filter(|req| !installed.iter().any(|t| t == req))
+        .collect()
+}
+
+/// Probe installed Android Rust targets via `rustup target list --installed`.
+pub(crate) fn installed_android_targets() -> Vec<String> {
+    let Ok(output) = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.ends_with("-linux-android"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Verify required Android rustup targets are installed for `abi`, or return
+/// an actionable error containing the exact `rustup target add ...` command.
+pub(crate) fn check_android_targets(abi: crate::build_inputs::Abi) -> Result<(), String> {
+    let installed = installed_android_targets();
+    check_android_targets_with(&installed, abi)
+}
+
+pub(crate) fn check_android_targets_with(
+    installed: &[String],
+    abi: crate::build_inputs::Abi,
+) -> Result<(), String> {
+    let missing = missing_android_targets_for(installed, abi);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "missing Android rustup target(s): {}; run `rustup target add {}`",
+        missing.join(", "),
+        missing.join(" ")
+    ))
 }
 
 #[cfg(test)]

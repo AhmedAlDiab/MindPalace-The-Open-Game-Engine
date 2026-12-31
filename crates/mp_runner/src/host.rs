@@ -836,8 +836,13 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     // A blank frame means the scene rendered nothing beyond clear_color: a
     // scene/asset problem (exit 1), never a toolchain failure.
     if stats.non_background == 0 {
+        let hint = if tick == 0 {
+            " (hint: tick 0 renders before the first fixed update; retry with --tick 1 or --run-init)"
+        } else {
+            ""
+        };
         let message = format!(
-            "rendered frame is blank ({width}x{height}, {} non-background px, {} colours)",
+            "rendered frame is blank ({width}x{height}, {} non-background px, {} colours){hint}",
             stats.non_background, stats.distinct_colours
         );
         if args.flag("--json") {

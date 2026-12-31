@@ -37,6 +37,7 @@ pub(crate) async fn init_browser_manager(
                 "WebGPU adapter probe failed under auto backend ({reason}); using WebGL2 on untouched canvas"
             );
             let manager = init_single(canvas.clone(), width, height, WebBackend::WebGl2).await?;
+            log::info!("WebGL2 fallback initialized successfully on untouched canvas");
             return Ok((manager, canvas));
         }
         match race_timeout(
@@ -59,6 +60,7 @@ pub(crate) async fn init_browser_manager(
                     });
                 let manager =
                     init_single(fallback_canvas.clone(), width, height, WebBackend::WebGl2).await?;
+                log::info!("WebGL2 fallback initialized successfully after replacing canvas");
                 return Ok((manager, fallback_canvas));
             }
         }

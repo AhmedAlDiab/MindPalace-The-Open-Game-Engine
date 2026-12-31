@@ -26,7 +26,15 @@ pub(super) fn validate_single_file(html: &str, errors: &mut Vec<String>) -> usiz
                         .to_owned(),
                 );
             }
-            Some(_) => {}
+            Some(bytes) => {
+                let js_text = html
+                    .split_once("const MP_GLUE_JS = ")
+                    .map(|(_, rest)| rest)
+                    .unwrap_or("");
+                if let Err(msg) = super::wasi_scan::verify_no_wasi_imports(&bytes, js_text) {
+                    errors.push(msg);
+                }
+            }
         },
     }
     let Some(map_json) = html

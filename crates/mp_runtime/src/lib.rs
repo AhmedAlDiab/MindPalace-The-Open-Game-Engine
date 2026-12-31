@@ -1215,6 +1215,11 @@ impl GameApp {
         self.keyboard.is_key_just_pressed(code)
     }
 
+    /// Discrete keyboard transitions recorded during the current frame.
+    pub fn key_events(&self) -> &[keyboard::KeyEvent] {
+        self.keyboard.key_events()
+    }
+
     /// Iterate over all currently held canonical key codes.
     pub fn keys_pressed(&self) -> impl Iterator<Item = &str> {
         self.keyboard.keys_pressed()
