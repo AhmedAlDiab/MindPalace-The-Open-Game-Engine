@@ -180,6 +180,22 @@ fn tile_verbs_use_ragged_byte_bounds_and_update_live_runtime_state() {
 }
 
 #[test]
+fn legend_add_enables_previously_unknown_tile_character() {
+    let mut app = app();
+    eval(
+        &mut app,
+        r#"
+        assert(mp.tile_get(2, 0, 0) == 87)
+        assert(mp.tile_set(2, 0, 0, 63) == false)
+        assert(mp.tile_get(2, 0, 0) == 87)
+        assert(mp.legend_add(2, 63, nil, false))
+        assert(mp.tile_set(2, 0, 0, 63))
+        assert(mp.tile_get(2, 0, 0) == 63)
+        "#,
+    );
+}
+
+#[test]
 fn collapsed_zoom_limits_reject_rounding_nonfinite_and_overflow() {
     let mut app = app();
     assert!(app.camera_rig_mut().set_zoom_limits(1.0, 1.0));

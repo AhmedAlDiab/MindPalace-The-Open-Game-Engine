@@ -14,7 +14,23 @@ fn test_scene() -> Scene {
         version: 1,
         name: "bridge-test".to_owned(),
         demo_motion: false,
-        ui: None,
+        ui: Some(
+            serde_json::from_value(serde_json::json!({
+                "root": {
+                    "type": "stack",
+                    "children": [
+                        {
+                            "type": "stack",
+                            "name": "hud",
+                            "children": [
+                                { "type": "text", "name": "score", "text": "0" }
+                            ]
+                        }
+                    ]
+                }
+            }))
+            .expect("ui fixture"),
+        ),
         tweens: Vec::new(),
         transitions: Vec::new(),
         particle_emitters: Vec::new(),
@@ -154,6 +170,7 @@ assert(mp.pos("bad") == nil)
 assert(not mp.set_pos("bad", 1, 2))
 assert(not mp.play_sfx("bad", 1))
 assert(not mp.ui_text(1, "text"))
+assert(not mp.ui_text("missing", "text"))
 
 assert(mp.entity("missing") == nil)
 assert(mp.pos(9999) == nil)
@@ -161,12 +178,17 @@ assert(mp.scale(9999) == nil)
 assert(mp.rot(9999) == nil)
 assert(mp.visible(9999) == nil)
 assert(mp.visible(8) == true)
+assert(mp.set_visible(8, false))
+assert(mp.visible(8) == false)
+assert(mp.set_visible(8, true))
+assert(mp.visible(8) == true)
 assert(mp.visible("bad") == nil)
 assert(mp.visible(id) == true)
 assert(mp.set_visible(id, false))
 assert(mp.visible(id) == false)
 assert(not mp.set_pos(9999, 1, 2))
 assert(not mp.set_visible(9999, true))
+assert(not mp.set_visible(9999, false))
 assert(not mp.despawn(9999))
 return true
 "#;
@@ -287,6 +309,37 @@ assert(mp.set_visible(9, true) and mp.visible(9) == true)
     };
     assert_eq!(fill(7), [1.0, 0.5, 0.25, 0.35]);
     assert_eq!(fill(9), [0.1, 0.2, 0.3, 0.0]);
+}
+
+#[test]
+fn set_visible_hides_border_only_shape_sdf() {
+    let mut scene = test_scene();
+    let shape = scene.root_entities[0]
+        .components
+        .shape_sdf
+        .as_mut()
+        .expect("shape");
+    shape.fill = [0.0, 0.0, 0.0, 0.0];
+    shape.border = [1.0, 1.0, 1.0, 1.0];
+    shape.border_width = 4.0;
+    let mut app = GameApp::from_scene(scene, 42).expect("app");
+    let visible_quads = app.quads().len();
+    assert!(visible_quads > 0);
+
+    let vm = ScriptVm::new(ScriptConfig::default()).expect("vm");
+    let script = r#"--!strict
+assert(mp.set_visible(7, false) and mp.visible(7) == false)
+return true
+"#;
+    with_app_scope(&mut app, || vm.eval_chunk("border-hidden.luau", script)).expect("hide border");
+    let hidden_quads = app.quads().len();
+    assert!(hidden_quads < visible_quads);
+
+    with_app_scope(&mut app, || {
+        vm.eval_chunk("border-shown.luau", "assert(mp.set_visible(7, true))")
+    })
+    .expect("show border");
+    assert!(app.quads().len() > hidden_quads);
 }
 
 #[test]

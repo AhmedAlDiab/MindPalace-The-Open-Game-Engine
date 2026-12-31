@@ -22,7 +22,11 @@ pub mod tree;
 
 pub use anchor::{PinAnchor, anchored_rect, clamp_rect_inside};
 pub use layout::{LayoutEngine, compute_layout};
-pub use tree::{Align, FlexAxis, Justify, UILayout, UINode, UIRect, UIStyle};
+pub use tree::{Align, FlexAxis, Justify, Position, UILayout, UINode, UIRect, UIStyle};
+
+#[cfg(test)]
+#[path = "layout_tests.rs"]
+mod layout_tests;
 
 #[cfg(test)]
 mod tests {

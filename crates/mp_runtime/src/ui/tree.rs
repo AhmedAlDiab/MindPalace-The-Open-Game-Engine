@@ -368,8 +368,11 @@ fn walk_hit(
         layer
     };
     let mut child_scroll = scroll;
+    // Panels and modals are layout containers, not hit targets. Modal backdrop
+    // touches are consumed from the modal stack so the full-canvas modal node
+    // never masks its centered children or leaks into backdrop hit lookups.
     if let Some(widget) = widget
-        && kind != Some(WidgetKind::Panel)
+        && !matches!(kind, Some(WidgetKind::Panel | WidgetKind::Modal))
     {
         let slot = widgets.slot(widget);
         hit.push(HitTarget {
@@ -424,6 +427,9 @@ fn intersect(rect: UIRect, parent: UIRect) -> UIRect {
     }
 }
 
+#[cfg(test)]
+#[path = "modal_layout_tests.rs"]
+mod modal_layout_tests;
 #[cfg(test)]
 #[path = "tree_tests.rs"]
 mod tests;

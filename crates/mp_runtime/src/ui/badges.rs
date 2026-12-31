@@ -21,6 +21,18 @@ pub(super) struct LiveBadge {
     pub(super) hidden: bool,
 }
 
+impl Badge {
+    /// Borrow the live badge name.
+    pub(crate) fn name(&self) -> &str {
+        self.name.as_str()
+    }
+
+    /// Borrow the live badge label.
+    pub(crate) fn label(&self) -> &str {
+        self.label.as_str()
+    }
+}
+
 impl GameApp {
     /// Add an input-transparent badge, including in scenes with no UI document.
     /// Structural edits are cold; the handle cursor belongs to the app, not

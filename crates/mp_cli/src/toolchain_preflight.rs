@@ -95,6 +95,12 @@ impl DoctorExtras {
                 out.push(
                     "JRE found without javac; install full JDK 21 and set JAVA_HOME".to_owned(),
                 );
+            } else if let Some((java_major, jdk_major)) =
+                jdk_major_mismatch(self.java.as_deref(), self.jdk.as_deref())
+            {
+                out.push(format!(
+                    "Java runtime {java_major} and javac {jdk_major} major versions differ; install a matching JDK 17 or newer and set JAVA_HOME"
+                ));
             } else {
                 out.push(
                     "JDK 17 or 21 not found (needed for Android Gradle builds): install Temurin JDK 21 and set JAVA_HOME"
@@ -154,9 +160,19 @@ pub(crate) fn probe_doctor_extras() -> DoctorExtras {
         .or_else(|| tool_first_line("cargo", &["fmt", "--version"]));
     let clippy = tool_first_line("cargo", &["clippy", "--version"]);
     let cargo_ndk = tool_first_line("cargo", &["ndk", "--version"]);
-    let jdk = tool_first_line("javac", &["-version"]);
-    let java = tool_first_line("java", &["-version"]);
-    let jdk_ok = jdk.as_deref().is_some_and(is_supported_jdk);
+    let (java_exe, javac_exe) = resolve_java_pair();
+    let jdk = tool_first_line_path(
+        javac_exe.as_deref().unwrap_or(Path::new("javac")),
+        &["-version"],
+    );
+    let java = tool_first_line_path(
+        java_exe.as_deref().unwrap_or(Path::new("java")),
+        &["-version"],
+    );
+    let java_ok = java.as_deref().is_none_or(is_supported_jdk);
+    let jdk_ok = jdk.as_deref().is_some_and(is_supported_jdk)
+        && java_ok
+        && jdk_major_mismatch(java.as_deref(), jdk.as_deref()).is_none();
     let rustc_ok = tool_first_line("rustc", &["--version"])
         .as_deref()
         .is_some_and(is_supported_rustc);
@@ -199,16 +215,68 @@ pub(crate) fn is_supported_rustc(line: &str) -> bool {
     parse_rustc_version(line).is_some_and(|v| v >= MIN_RUSTC_VERSION)
 }
 
-pub(crate) fn is_supported_jdk(version_line: &str) -> bool {
+/// Extract the Java major version from a `java -version` or `javac -version` line.
+pub(crate) fn parse_jdk_major(version_line: &str) -> Option<u32> {
     version_line
         .split(|c: char| !c.is_ascii_digit())
         .find(|s| !s.is_empty())
         .and_then(|s| s.parse::<u32>().ok())
-        .is_some_and(|major| major >= 17)
 }
 
-pub(crate) fn tool_first_line(program: &str, args: &[&str]) -> Option<String> {
+fn jdk_major_mismatch(java: Option<&str>, jdk: Option<&str>) -> Option<(u32, u32)> {
+    let java_major = java.and_then(parse_jdk_major)?;
+    let jdk_major = jdk.and_then(parse_jdk_major)?;
+    (java_major != jdk_major).then_some((java_major, jdk_major))
+}
+
+pub(crate) fn is_supported_jdk(version_line: &str) -> bool {
+    parse_jdk_major(version_line).is_some_and(|major| major >= 17)
+}
+
+fn platform_exe_name(program: &str) -> String {
+    format!("{program}{}", std::env::consts::EXE_SUFFIX)
+}
+
+fn canonical_executable(path: PathBuf) -> PathBuf {
+    std::fs::canonicalize(&path).unwrap_or(path)
+}
+
+fn resolve_path_executable(program: &str) -> Option<PathBuf> {
+    let name = platform_exe_name(program);
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(&name))
+        .find(|candidate| candidate.is_file())
+        .map(canonical_executable)
+}
+
+fn resolve_java_pair() -> (Option<PathBuf>, Option<PathBuf>) {
+    let java = resolve_path_executable("java");
+    let sibling_javac = java.as_ref().and_then(|path| {
+        let candidate = path.parent()?.join(platform_exe_name("javac"));
+        if candidate.is_file() {
+            Some(canonical_executable(candidate))
+        } else {
+            None
+        }
+    });
+    let javac = sibling_javac.or_else(|| resolve_path_executable("javac"));
+    (java, javac)
+}
+
+/// Resolve the `javac` executable, preferring the sibling of the resolved
+/// `java` binary over an unrelated `javac` elsewhere on `PATH`.
+pub(crate) fn resolve_javac_executable() -> Option<PathBuf> {
+    resolve_java_pair().1
+}
+
+fn tool_first_line_path(program: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
+    first_line_of_output(output)
+}
+
+fn first_line_of_output(output: std::process::Output) -> Option<String> {
     if !output.status.success() {
         return None;
     }
@@ -221,6 +289,10 @@ pub(crate) fn tool_first_line(program: &str, args: &[&str]) -> Option<String> {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .map(str::to_owned)
+}
+
+pub(crate) fn tool_first_line(program: &str, args: &[&str]) -> Option<String> {
+    tool_first_line_path(Path::new(program), args)
 }
 
 pub(crate) fn is_engine_workspace(root: &Path) -> bool {

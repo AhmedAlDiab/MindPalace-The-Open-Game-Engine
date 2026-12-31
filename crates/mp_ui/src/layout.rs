@@ -8,7 +8,9 @@ use mp_platform::SafeAreaInsets;
 use taffy::prelude::*;
 use taffy::{Display, FlexDirection, NodeId, Style, TaffyTree};
 
-use crate::tree::{Align, FlexAxis, Justify, UILayout, UINode, UIRect, UIStyle};
+use crate::tree::{
+    Align, FlexAxis, Justify, Position as StylePosition, UILayout, UINode, UIRect, UIStyle,
+};
 
 /// One-shot layout for tests, tools and cold paths.
 pub fn compute_layout(root: &UINode, viewport: [f32; 2], insets: SafeAreaInsets) -> UILayout {
@@ -268,9 +270,20 @@ fn to_taffy_style(
 
     Style {
         display: if hidden { Display::None } else { Display::Flex },
+        position: if !is_root && style.position == StylePosition::Absolute {
+            taffy::Position::Absolute
+        } else {
+            taffy::Position::Relative
+        },
         size: Size {
             width: dimension(width),
             height: dimension(height),
+        },
+        inset: Rect {
+            left: length_auto(style.inset[0]),
+            right: length_auto(style.inset[2]),
+            top: length_auto(style.inset[1]),
+            bottom: length_auto(style.inset[3]),
         },
         padding: Rect {
             left: length(style.padding[0] + extra[0]),
@@ -330,9 +343,15 @@ fn style_hash(root: &UINode) -> u64 {
         if let Some(h) = style.height {
             float(hash, h);
         }
-        for value in style.padding.iter().chain(style.margin.iter()) {
+        for value in style
+            .padding
+            .iter()
+            .chain(style.margin.iter())
+            .chain(style.inset.iter())
+        {
             float(hash, *value);
         }
+        mix(hash, style.position as u64);
         float(hash, style.gap);
         float(hash, style.flex_grow);
         mix(hash, style.flex_direction as u64);

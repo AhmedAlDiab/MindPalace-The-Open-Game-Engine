@@ -1,8 +1,12 @@
 //! Behavioral contract tests for host UI presentation, render stages, and desktop storage.
 
+#[cfg(feature = "preview")]
 use mp_desktop::storage::FileStorage;
+#[cfg(feature = "preview")]
 use mp_desktop::storage_service::DesktopStorageService;
+#[cfg(feature = "preview")]
 use mp_platform::StorageService;
+#[cfg(feature = "preview")]
 use mp_platform::storage::{StorageReply, decode_reply};
 use mp_render_2d::{HeadlessRenderer, fit_viewport};
 use mp_runtime::GameApp;
@@ -97,6 +101,7 @@ fn held_actions_toggle_deterministically_without_allocating_on_clear() {
     assert!(!app.is_action_held("jump"));
 }
 
+#[cfg(feature = "preview")]
 #[test]
 fn desktop_storage_service_persists_and_cleans_up_temp_files() {
     let dir = std::env::temp_dir().join(format!("mp-host-contract-{}", std::process::id()));

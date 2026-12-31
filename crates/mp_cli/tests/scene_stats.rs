@@ -1,8 +1,8 @@
 //! Integration tests for `mp scene stats`.
 
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
@@ -19,6 +19,18 @@ fn temp_dir(tag: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
     dir
+}
+
+fn stats_output(scene: &Path, cwd: Option<&Path>) -> Output {
+    let mut cmd = Command::new(mp());
+    if let Some(cwd) = cwd {
+        cmd.current_dir(cwd);
+    }
+    cmd.args(["scene", "stats"])
+        .arg(scene)
+        .args(["--strict-assets", "--json"])
+        .output()
+        .unwrap()
 }
 
 #[test]
@@ -189,4 +201,104 @@ fn scene_stats_parses_v1_instances_filled_stacks_and_text_only_counting() {
     assert_eq!(v["ui_widget_count"], 2);
     assert_eq!(v["ui_text_count"], 1);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scene_stats_nested_scene_parent_assets_sort_and_reject_escapes() {
+    let ws = temp_dir("nested");
+    let project = ws.join("proj");
+    fs::create_dir_all(project.join("scenes/deep")).unwrap();
+    fs::create_dir_all(project.join("assets")).unwrap();
+    fs::write(project.join("mindpalace.toml"), "[project]\nname = \"n\"\n").unwrap();
+    for name in ["a.png", "z.png"] {
+        fs::write(project.join("assets").join(name), b"png").unwrap();
+    }
+    fs::write(ws.join("secret.png"), b"secret").unwrap();
+    let scene = project.join("scenes/deep/main.scene.json");
+    let body = r#"{"root_entities":[{"id":1,"components":{"Sprite":{"texture":"../../assets/z.png"},"Backdrop":{"atlas":"../../assets/a.png"}}}]}"#;
+    fs::write(&scene, body).unwrap();
+    let out = stats_output(&scene, None);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.len() <= 8_192);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        v["asset_refs"],
+        serde_json::json!(["../../assets/a.png", "../../assets/z.png"])
+    );
+    assert_eq!(v["missing_assets"], serde_json::json!([]));
+    let escape =
+        r#"{"root_entities":[{"id":1,"components":{"Sprite":{"texture":"../../../secret.png"}}}]}"#;
+    fs::write(&scene, escape).unwrap();
+    let esc = stats_output(&scene, None);
+    assert_eq!(esc.status.code(), Some(3));
+    assert!(esc.stdout.len() <= 8_192);
+    let ev: Value = serde_json::from_slice(&esc.stdout).unwrap();
+    assert_eq!(ev["ok"], false);
+    assert_eq!(ev["exit_code"], 3);
+    assert_eq!(
+        ev["missing_assets"],
+        serde_json::json!(["../../../secret.png"])
+    );
+    let _ = fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn scene_stats_resolves_standalone_relative_scenes() {
+    let dir = temp_dir("standalone");
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    fs::create_dir_all(dir.join("scenes/art")).unwrap();
+    fs::write(dir.join("assets/hero.png"), b"png").unwrap();
+    fs::write(dir.join("scenes/art/level.png"), b"png").unwrap();
+    let root =
+        r#"{"root_entities":[{"id":1,"components":{"Sprite":{"texture":"assets/hero.png"}}}]}"#;
+    let nested =
+        r#"{"root_entities":[{"id":1,"components":{"Sprite":{"texture":"art/level.png"}}}]}"#;
+    fs::write(dir.join("main.scene.json"), root).unwrap();
+    fs::write(dir.join("scenes/level.scene.json"), nested).unwrap();
+    for (arg, expected) in [
+        ("main.scene.json", "assets/hero.png"),
+        ("scenes/level.scene.json", "art/level.png"),
+    ] {
+        let out = stats_output(Path::new(arg), Some(&dir));
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{arg}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.stdout.len() <= 8_192);
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["asset_refs"], serde_json::json!([expected]));
+        assert_eq!(v["missing_assets"], serde_json::json!([]));
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "Unix symlink test")]
+fn scene_stats_rejects_symlink_escape() {
+    #[cfg(unix)]
+    {
+        let ws = temp_dir("symlink");
+        let project = ws.join("proj");
+        fs::create_dir_all(project.join("assets")).unwrap();
+        fs::write(project.join("mindpalace.toml"), "[project]\nname = \"s\"\n").unwrap();
+        fs::write(ws.join("secret.png"), b"secret").unwrap();
+        let link = project.join("assets/link.png");
+        std::os::unix::fs::symlink(ws.join("secret.png"), link).unwrap();
+        let scene = project.join("main.scene.json");
+        let body =
+            r#"{"root_entities":[{"id":1,"components":{"Sprite":{"texture":"assets/link.png"}}}]}"#;
+        fs::write(&scene, body).unwrap();
+        let out = stats_output(&scene, None);
+        assert_eq!(out.status.code(), Some(3));
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["missing_assets"], serde_json::json!(["assets/link.png"]));
+        let _ = fs::remove_dir_all(&ws);
+    }
 }

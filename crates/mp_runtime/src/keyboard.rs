@@ -217,6 +217,14 @@ impl KeyboardState {
     pub fn keys_pressed(&self) -> impl Iterator<Item = &str> {
         self.slots[..self.count].iter().map(KeySlot::as_str)
     }
+
+    /// Iterate over key codes pressed during the current tick.
+    pub fn keys_just_pressed(&self) -> impl Iterator<Item = &str> {
+        self.slots[..self.count]
+            .iter()
+            .filter(|slot| slot.just_pressed)
+            .map(KeySlot::as_str)
+    }
 }
 
 #[cfg(test)]

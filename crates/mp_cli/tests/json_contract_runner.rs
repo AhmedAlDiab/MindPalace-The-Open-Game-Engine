@@ -232,3 +232,79 @@ fn text_mode_forwards_the_child_code_without_json() {
         "the child's complaint is forwarded"
     );
 }
+
+#[test]
+fn compiled_snap_matrix_forwards_desktop_profile_input_and_verbose() {
+    let (_dir, scene) = compiled_project("matrix-forward");
+    let input = scene.parent().unwrap().join("replay.json");
+    write(&input, r#"{"events":[]}"#);
+    let bin_dir = fixture_dir("matrix-forward-bin");
+    let capture = bin_dir.join("cargo_args.txt");
+    let capture_literal = format!("{:?}", capture.to_string_lossy());
+    fake_exe::compile(
+        &bin_dir,
+        "cargo",
+        &format!(
+            r#"fn main() {{
+    let args: Vec<String> = std::env::args().collect();
+    std::fs::write({capture_literal}, args.join("\n")).unwrap();
+    println!("{{{{\"ok\":true,\"served\":\"fake-cargo\"}}}}");
+}}
+"#
+        ),
+    );
+
+    let output = run(
+        &[
+            "snap",
+            "--scene",
+            scene.to_str().unwrap(),
+            "--matrix",
+            "--profile",
+            "desktop",
+            "--input",
+            input.to_str().unwrap(),
+            "--verbose",
+            "--json",
+        ],
+        &bin_dir,
+        true,
+    );
+    let value = stdout_json(&output);
+    assert_eq!(output.status.code(), Some(0), "{value}");
+    assert_eq!(value["ok"], true, "{value}");
+
+    let captured = std::fs::read_to_string(&capture).expect("fake cargo captured args");
+    let parts: Vec<&str> = captured.lines().collect();
+    assert!(
+        parts
+            .windows(2)
+            .any(|pair| pair == ["--matrix-profile", "desktop"]),
+        "matrix profile selector must be forwarded: {parts:?}"
+    );
+    assert!(
+        parts.contains(&"--matrix"),
+        "matrix mode must be forwarded: {parts:?}"
+    );
+    assert!(
+        parts.contains(&"--verbose"),
+        "--verbose must be forwarded: {parts:?}"
+    );
+    assert!(
+        parts.contains(&"--json"),
+        "--json must be forwarded: {parts:?}"
+    );
+    assert!(
+        !parts.contains(&"--profile"),
+        "desktop is a matrix selector, not a cargo profile: {parts:?}"
+    );
+    let input_index = parts
+        .iter()
+        .position(|part| *part == "--input")
+        .expect("--input forwarded");
+    let forwarded_input = parts.get(input_index + 1).expect("--input has a value");
+    assert!(
+        Path::new(forwarded_input).ends_with("replay.json"),
+        "input replay path must be forwarded: {forwarded_input:?}"
+    );
+}

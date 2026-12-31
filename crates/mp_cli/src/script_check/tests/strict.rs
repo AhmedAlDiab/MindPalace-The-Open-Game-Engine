@@ -88,16 +88,22 @@ mp.storage_delete("key")
 mp.log(tostring(mp.utc_secs() + mp.tick() + mp.dt()))
 mp.play_note("sine", 440, 1, 0.5, "music")
 mp.play_sfx(1)
+mp.playtest_state("progress", mp.rng())
 mp.haptic("tap")
+mp.is_key_just_pressed("Space")
 mp.key_down("KeyW")
 mp.key_just_pressed("Space")
+local _kjp: { string } = mp.keys_just_pressed()
 local _kp: { string } = mp.keys_pressed()
+mp.legend_add(id, 65, "bush", true)
 mp.ui_color("score", 1, 1, 1, 1)
 mp.ui_toggle("music", true)
 mp.ui_disabled("button", false)
 mp.ui_slider("volume", mp.rng_range(0, 1))
 mp.ui_text("score", "42")
+local _txt: string? = mp.ui_get_text("score")
 mp.ui_visible("score", true)
+local _wid: number? = mp.ui_widget_id("score")
 local badge = mp.ui_create_badge("score", "42")
 if badge then mp.ui_remove(badge) end
 mp.scene_load("start")
@@ -118,7 +124,7 @@ fn scaffold_and_all_declared_calls_pass() {
         .skip(1)
         .map(|call| call.split_once('(').unwrap().0)
         .collect();
-    assert_eq!(declared.len(), 57);
+    assert_eq!(declared.len(), 63);
     assert_eq!(called, declared);
     positive(
         "scaffold_and_all_declared_calls_pass",

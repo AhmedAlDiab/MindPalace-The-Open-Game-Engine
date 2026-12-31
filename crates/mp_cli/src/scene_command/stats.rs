@@ -42,8 +42,10 @@ pub(crate) fn run_stats(
 ) -> Result<u8, CliError> {
     let scene_path = crate::project::resolve_scene(path)?;
     let scene_dir = scene_path.parent().unwrap_or_else(|| Path::new("."));
-    let root = mp_platform::assets::find_project_root(scene_dir)
-        .unwrap_or_else(|| scene_dir.to_path_buf());
+    let root = mp_platform::assets::project_root(&scene_path);
+    // `resolve_within` reads a relative base as root-relative; anchor the
+    // scene's own folder absolutely so nested references stay beside it.
+    let base = mp_platform::assets::absolute(scene_dir);
     let raw = match std::fs::read_to_string(&scene_path) {
         Ok(s) => s,
         Err(err) => {
@@ -81,7 +83,7 @@ pub(crate) fn run_stats(
     let asset_list: Vec<String> = acc.asset_refs.into_iter().collect();
     let mut missing_assets = Vec::new();
     for asset in &asset_list {
-        let valid = match mp_platform::assets::resolve_within(&root, &root, asset) {
+        let valid = match mp_platform::assets::resolve_within(&root, &base, asset) {
             Ok(resolved) => root.join(resolved).is_file(),
             Err(_) => false,
         };

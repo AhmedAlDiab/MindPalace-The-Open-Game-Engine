@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
 use mlua::{Function, Lua, Table, Value};
@@ -31,7 +30,6 @@ pub fn install_sandbox(
         lua,
         config,
         standalone_rng,
-        Arc::new(AtomicU32::new(0)),
         Arc::new(Mutex::new(LogRing::new())),
     )
 }
@@ -40,7 +38,6 @@ pub(crate) fn install_sandbox_with_log_ring(
     lua: &Lua,
     config: &ScriptConfig,
     standalone_rng: Arc<Mutex<DeterministicRng>>,
-    instructions: Arc<AtomicU32>,
     log_ring: Arc<Mutex<LogRing>>,
 ) -> Result<Table, ScriptError> {
     lua.set_memory_limit(config.memory_limit_bytes)
@@ -68,11 +65,11 @@ pub(crate) fn install_sandbox_with_log_ring(
     install_require(
         lua,
         &globals,
+        mp.clone(),
         config.root_dir.clone(),
         config.script_source.clone(),
         config.script_root_prefix.clone(),
     )?;
-    let _ = instructions;
 
     // Enable Luau read-only globals / safeenv sandboxing after installing `mp`.
     lua.sandbox(true)
@@ -107,6 +104,7 @@ fn strip_table_fns(
 fn install_require(
     lua: &Lua,
     globals: &Table,
+    mp: Table,
     root_dir: Option<PathBuf>,
     script_source: Option<Arc<dyn AssetSource>>,
     script_root_prefix: Option<String>,
@@ -115,6 +113,9 @@ fn install_require(
     let active = Arc::new(Mutex::new(std::collections::HashSet::<String>::new()));
     let require_fn = lua
         .create_function(move |lua, req: String| {
+            if req == "@r6s.mindpalace" {
+                return Ok(Value::Table(mp.clone()));
+            }
             let rel = normalize_require_path(validate_require_path(&req)?);
             let resolved = if script_source.is_some() {
                 None
@@ -150,16 +151,12 @@ fn install_require(
                 (Some(asset_source), _, _) => {
                     let key = join_script_prefix(script_root_prefix.as_deref(), &rel);
                     asset_source.read_string(Path::new(&key)).map_err(|err| {
-                        mlua::Error::RuntimeError(format!(
-                            "MP_SANDBOX_VIOLATION: cannot read {rel}: {err}"
-                        ))
+                        mlua::Error::RuntimeError(format!("cannot read module {rel}: {err}"))
                     })
                 }
                 (None, Some(root), Some(resolved)) => std::fs::read_to_string(root.join(resolved))
                     .map_err(|err| {
-                        mlua::Error::RuntimeError(format!(
-                            "MP_SANDBOX_VIOLATION: cannot read {rel}: {err}"
-                        ))
+                        mlua::Error::RuntimeError(format!("cannot read module {rel}: {err}"))
                     }),
                 _ => Err(mlua::Error::RuntimeError(
                     "MP_SANDBOX_VIOLATION: require is disabled without root_dir or script_source"

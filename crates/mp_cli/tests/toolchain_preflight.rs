@@ -21,6 +21,55 @@ fn repo_root() -> PathBuf {
         .expect("repo root")
 }
 
+fn doctor_temp_dir(prefix: &str) -> PathBuf {
+    let n = DIRS.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn compile_doctor_tool(bin: &Path, name: &str, output: &str) {
+    let source = format!("fn main() {{ println!({output:?}); }}");
+    fake_exe::compile(bin, name, &source);
+}
+
+fn compile_doctor_base_tools(bin: &Path) {
+    compile_doctor_tool(bin, "rustc", "rustc 1.96.0 (test)");
+    compile_doctor_tool(bin, "cargo", "cargo 1.96.0 (test)");
+}
+
+fn run_doctor_json(path: &std::ffi::OsStr) -> serde_json::Value {
+    let out = Command::new(mp())
+        .env("PATH", path)
+        .env_remove("JAVA_HOME")
+        .env_remove("CARGO")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("SCCACHE")
+        .args(["doctor", "--json"])
+        .output()
+        .expect("run mp doctor --json");
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid json");
+    let expected_exit = if value["ok"].as_bool() == Some(true) {
+        0
+    } else {
+        4
+    };
+    assert_eq!(out.status.code(), Some(expected_exit), "{value}");
+    value
+}
+
+fn doctor_warnings(value: &serde_json::Value) -> String {
+    value["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|warning| warning.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn doctor_reports_preflight_and_android_prereq_fields() {
     let n = DIRS.fetch_add(1, Ordering::Relaxed);
@@ -286,6 +335,70 @@ fn check_preflight_exits_4_with_fake_cargo_missing_components() {
         diags
             .iter()
             .any(|d| d["remediation"] == "rustup component add clippy")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn doctor_prefers_javac_sibling_of_resolved_java() {
+    let dir = doctor_temp_dir("mp-doctor-sibling");
+    let unrelated = dir.join("unrelated");
+    let jdk_bin = dir.join("jdk").join("bin");
+    compile_doctor_base_tools(&unrelated);
+    compile_doctor_tool(&unrelated, "javac", "javac 17.0.12");
+    compile_doctor_tool(&jdk_bin, "java", "openjdk version \"21.0.5\"");
+    compile_doctor_tool(&jdk_bin, "javac", "javac 21.0.5");
+
+    let path = std::env::join_paths([&unrelated, &jdk_bin]).expect("join PATH");
+    let value = run_doctor_json(&path);
+    assert_eq!(value["java"], "openjdk version \"21.0.5\"");
+    assert_eq!(value["jdk"], "javac 21.0.5");
+    assert_eq!(value["jdk_ok"], true);
+    assert!(
+        !doctor_warnings(&value).contains("major versions differ"),
+        "{value}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn doctor_reports_mismatched_java_and_javac_majors() {
+    let dir = doctor_temp_dir("mp-doctor-mismatch");
+    let bin = dir.join("bin");
+    compile_doctor_base_tools(&bin);
+    compile_doctor_tool(&bin, "java", "openjdk version \"21.0.5\"");
+    compile_doctor_tool(&bin, "javac", "javac 17.0.12");
+
+    let path = std::env::join_paths([&bin]).expect("join PATH");
+    let value = run_doctor_json(&path);
+    assert_eq!(value["java"], "openjdk version \"21.0.5\"");
+    assert_eq!(value["jdk"], "javac 17.0.12");
+    assert_eq!(value["jdk_ok"], false);
+    let warnings = doctor_warnings(&value);
+    assert!(
+        warnings.contains("major versions differ")
+            && warnings.contains("21")
+            && warnings.contains("17"),
+        "{warnings}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn doctor_reports_missing_compiler_distinctly() {
+    let dir = doctor_temp_dir("mp-doctor-missing-javac");
+    let bin = dir.join("jre").join("bin");
+    compile_doctor_base_tools(&bin);
+    compile_doctor_tool(&bin, "java", "openjdk version \"21.0.5\"");
+
+    let path = std::env::join_paths([&bin]).expect("join PATH");
+    let value = run_doctor_json(&path);
+    assert_eq!(value["java"], "openjdk version \"21.0.5\"");
+    assert!(value["jdk"].is_null(), "{value}");
+    assert_eq!(value["jdk_ok"], false);
+    assert!(
+        doctor_warnings(&value).contains("JRE found without javac; install full JDK 21"),
+        "{value}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -135,3 +135,45 @@ fn virtual_asset_source_require_caches_cycles_and_blocks_escapes() {
         "{escape:?}"
     );
 }
+
+#[test]
+fn mindpalace_alias_returns_global_mp_and_unknown_modules_are_catchable() {
+    let root = std::env::temp_dir().join(format!("mp-script-alias-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create require root");
+    let vm = ScriptVm::new(ScriptConfig {
+        root_dir: Some(root.clone()),
+        ..ScriptConfig::default()
+    })
+    .expect("vm");
+
+    let alias = vm
+        .eval_chunk(
+            "alias.luau",
+            "local alias = require('@r6s.mindpalace')\nreturn { same = rawequal(alias, mp), kind = type(alias) }",
+        )
+        .expect("alias require");
+    let alias = alias.as_table().expect("alias result table");
+    assert!(alias.get::<bool>("same").expect("same"));
+    assert_eq!(alias.get::<String>("kind").expect("kind"), "table");
+
+    let missing = vm
+        .eval_chunk(
+            "missing.luau",
+            "local ok, err = pcall(require, 'other')\nreturn { ok = ok, err = tostring(err) }",
+        )
+        .expect("unknown module must be catchable");
+    let missing = missing.as_table().expect("missing result table");
+    assert!(!missing.get::<bool>("ok").expect("ok"));
+    let message = missing.get::<String>("err").expect("err");
+    assert!(message.contains("other.luau"), "{message}");
+
+    let direct = vm
+        .eval_chunk("direct.luau", "return require('other')")
+        .expect_err("missing module must fail");
+    assert!(
+        matches!(direct, ScriptError::Runtime(_)),
+        "unknown modules must map to RuntimeError, got {direct:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

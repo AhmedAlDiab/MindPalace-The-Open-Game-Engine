@@ -74,6 +74,12 @@ fn modal_backdrop_blocks_the_button_behind_it() {
     ));
     tree.update([400.0, 400.0], SafeAreaInsets::ZERO);
     assert!(tree.has_open_modal());
+    let inside = tree.widgets().widget_for_node(3).unwrap();
+    let inside_rect = tree.rect(3).expect("centered modal child rect");
+    assert_eq!(inside_rect.x, 150.0);
+    assert_eq!(inside_rect.y, 175.0);
+    assert_eq!(inside_rect.width, 100.0);
+    assert_eq!(inside_rect.height, 50.0);
     // Layer-0 targets are pruned while the modal is open, so the backdrop can
     // never resolve to the button behind it.
     assert_eq!(tree.hit_map().hit([10.0, 10.0]), None);
@@ -84,11 +90,11 @@ fn modal_backdrop_blocks_the_button_behind_it() {
         sink.is_empty(),
         "backdrop tap must not click the scene button"
     );
-    // Inside the panel the modal's own child stays reachable and outranks the
+    // Inside the centered modal child stays reachable and outranks the
     // container that was pushed before it.
-    let inside = tree.widgets().widget_for_node(3).unwrap();
-    assert!(tree.apply_touch(touch(50.0, 125.0, TouchPhase::Down), &mut sink));
-    assert!(tree.apply_touch(touch(50.0, 125.0, TouchPhase::Up), &mut sink));
+    let point = inside_rect.center();
+    assert!(tree.apply_touch(touch(point[0], point[1], TouchPhase::Down), &mut sink));
+    assert!(tree.apply_touch(touch(point[0], point[1], TouchPhase::Up), &mut sink));
     assert_eq!(sink.len(), 1);
     assert!(matches!(
         sink.get(0),
@@ -125,6 +131,8 @@ fn closed_modal_neither_renders_nor_hits_and_can_be_reopened() {
     let mut tree = UiTree::from_doc(&doc(r#"{"root":{"type":"modal","open":false,
         "children":[{"type":"button","label":"OK","width":100,"height":50}]}}"#));
     tree.update([200.0, 200.0], SafeAreaInsets::ZERO);
+    let point = tree.rect(1).expect("centered modal child rect").center();
+    assert_eq!(point, [100.0, 100.0]);
     let mut batch = QuadBatch::new();
     for pass in [UiPass::Base, UiPass::Overlay] {
         batch.clear();
@@ -139,13 +147,24 @@ fn closed_modal_neither_renders_nor_hits_and_can_be_reopened() {
         );
         assert!(batch.is_empty());
     }
-    assert_eq!(tree.hit_map().hit([20.0, 20.0]), None);
+    assert_eq!(tree.hit_map().hit(point), None);
     tree.widgets_mut().open_modal(0);
     tree.rebuild_hit();
-    assert_eq!(tree.hit_map().hit([20.0, 20.0]), Some(1));
+    assert_eq!(tree.hit_map().hit(point), Some(1));
+    emit_ui_pass(
+        &tree,
+        &UiTheme::DARK,
+        None,
+        [200.0; 2],
+        SafeAreaInsets::ZERO,
+        UiPass::Overlay,
+        &mut batch,
+    );
+    assert_eq!(batch.len(), 3);
+    batch.clear();
     let mut sink = WidgetEventSink::new();
     assert!(tree.handle_back(&mut sink));
-    assert_eq!(tree.hit_map().hit([20.0, 20.0]), None);
+    assert_eq!(tree.hit_map().hit(point), None);
     emit_ui_pass(
         &tree,
         &UiTheme::DARK,

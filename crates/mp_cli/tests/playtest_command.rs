@@ -180,6 +180,72 @@ fn playtest_classifies_won_lost_stuck_and_running_with_diagnostic_png() {
 }
 
 #[test]
+fn playtest_non_spatial_bypasses_tracking_and_uses_payload_stagnation() {
+    let dir = temp_dir("non-spatial");
+    let scene = dir.join("ui.scene.json");
+    std::fs::write(
+        &scene,
+        r#"{"version":1,"name":"cards","canvas":{"width":240,"height":320,"background":[0.05,0.07,0.12,1.0]},"root_entities":[{"id":1,"name":"panel","components":{"Transform":{"x":120.0,"y":160.0},"ShapeSdf":{"shape":"rounded_rect","size":[120.0,80.0],"fill":[0.2,0.8,1.0,1.0]}}}],"ui":{"root":{"type":"stack","direction":"column","padding":[24,24,24,24],"children":[{"type":"text","name":"status_label","text":"Turn 1","size":28,"width":240,"height":48}]}}}"#,
+    )
+    .unwrap();
+    let running = Command::new(mp())
+        .args([
+            "playtest",
+            scene.to_str().unwrap(),
+            "--non-spatial",
+            "--entity",
+            "ghost",
+            "--ticks",
+            "3",
+            "--stuck-window",
+            "5",
+            "--out",
+            dir.join("running.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        running.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&running.stdout)
+    );
+    let run_json: serde_json::Value = serde_json::from_slice(&running.stdout).unwrap();
+    assert_eq!(run_json["outcome"], "running");
+    assert!(run_json["tracked_entity"].is_null());
+    assert_eq!(run_json["reason"], "completed max ticks");
+
+    let stuck = Command::new(mp())
+        .args([
+            "playtest",
+            scene.to_str().unwrap(),
+            "--non-spatial",
+            "--entity",
+            "ghost",
+            "--ticks",
+            "10",
+            "--stuck-window",
+            "4",
+            "--out",
+            dir.join("stuck.png").to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(stuck.status.code(), Some(3));
+    let stuck_json: serde_json::Value = serde_json::from_slice(&stuck.stdout).unwrap();
+    assert_eq!(stuck_json["outcome"], "stuck");
+    assert_eq!(stuck_json["stuck_kind"], "no_progress");
+    assert_eq!(stuck_json["tick"], 4);
+    assert!(stuck_json["tracked_entity"].is_null());
+    let reason = stuck_json["stagnation_reason"].as_str().unwrap();
+    assert!(reason.contains("non-spatial"), "{reason}");
+    assert!(!reason.contains("state_hash"), "{reason}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn playtest_rejects_zero_stuck_window() {
     let dir = temp_dir("bad-window");
     let scene = dir.join("s.scene.json");

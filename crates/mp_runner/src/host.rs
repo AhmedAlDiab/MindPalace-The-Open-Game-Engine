@@ -37,6 +37,7 @@ pub(crate) const SIM_DEFAULT_DATE: (i32, u32, u32) = (2026, 1, 1);
 pub(crate) struct RunnerError {
     code: u8,
     pub(crate) message: String,
+    json_emitted: bool,
 }
 
 impl RunnerError {
@@ -44,6 +45,7 @@ impl RunnerError {
         Self {
             code: EXIT_VALIDATION,
             message: message.into(),
+            json_emitted: false,
         }
     }
 
@@ -51,6 +53,7 @@ impl RunnerError {
         Self {
             code: EXIT_ASSET,
             message: message.into(),
+            json_emitted: false,
         }
     }
 
@@ -58,6 +61,7 @@ impl RunnerError {
         Self {
             code: EXIT_DIVERGENCE,
             message: message.into(),
+            json_emitted: false,
         }
     }
 
@@ -65,7 +69,13 @@ impl RunnerError {
         Self {
             code: EXIT_TOOLCHAIN,
             message: message.into(),
+            json_emitted: false,
         }
+    }
+
+    pub(crate) fn reported_if(mut self, reported: bool) -> Self {
+        self.json_emitted |= reported;
+        self
     }
 }
 
@@ -167,6 +177,9 @@ fn finish_command(command: &str, args: &[String], result: Result<(), RunnerError
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if json_flag && error.json_emitted {
+                return ExitCode::from(error.code);
+            }
             if json_flag && !matches!(error.code, EXIT_DIVERGENCE) {
                 print_json(&json!({
                     "ok": false,
@@ -254,6 +267,7 @@ impl Args {
                     "--crop",
                     "--expect-state",
                     "--expect-text",
+                    "--matrix-profile",
                 ],
             ),
             "fuzz" => (
@@ -269,7 +283,7 @@ impl Args {
             ),
             "verify-levels" => (&["--json", "--verbose"], &["--filter", "--jobs"]),
             "playtest" => (
-                &["--json", "--verbose"],
+                &["--json", "--verbose", "--non-spatial"],
                 &[
                     "--path",
                     "--scene",
@@ -352,6 +366,11 @@ impl Args {
     }
 
     fn validate_snap_modes(&self) -> Result<(), RunnerError> {
+        if self.value("--matrix-profile").is_some() && !self.flag("--matrix") {
+            return Err(RunnerError::validation(
+                "--matrix-profile requires --matrix",
+            ));
+        }
         let mut modes = [
             "--shots", "--matrix", "--query", "--ascii", "--dom", "--crop",
         ]
@@ -535,7 +554,7 @@ fn sim_with_plugin<G: GamePlugin>(plugin: &G, raw: &[String]) -> Result<(), Runn
                 args.flag("--verbose"),
             );
         }
-        return Err(RunnerError::validation(message));
+        return Err(RunnerError::validation(message).reported_if(args.flag("--json")));
     }
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
@@ -587,7 +606,7 @@ fn sim_with_plugin<G: GamePlugin>(plugin: &G, raw: &[String]) -> Result<(), Runn
                 args.flag("--verbose"),
             );
         }
-        return Err(RunnerError::divergence(message));
+        return Err(RunnerError::divergence(message).reported_if(args.flag("--json")));
     }
     // `--expect-state` reports only the first differing path, never two dumps.
     if let Some(path) = args.value("--expect-state") {
@@ -630,7 +649,7 @@ fn sim_with_plugin<G: GamePlugin>(plugin: &G, raw: &[String]) -> Result<(), Runn
                 }
                 print_json_capped(&value, args.flag("--verbose"));
             }
-            return Err(RunnerError::divergence(message));
+            return Err(RunnerError::divergence(message).reported_if(args.flag("--json")));
         }
     }
     if let Some(path) = args.value("--dump-state") {
@@ -778,7 +797,7 @@ pub(crate) fn check_frame_depth(
     if args.flag("--json") {
         print_json(&report);
     }
-    Err(error)
+    Err(error.reported_if(args.flag("--json")))
 }
 
 fn depth_failure() -> (RunnerError, Value) {
@@ -929,7 +948,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 "distinct_colours": stats.distinct_colours,
                 "error": message,
             }));
-            return Err(RunnerError::validation(message));
+            return Err(RunnerError::validation(message).reported_if(args.flag("--json")));
         }
         return Err(RunnerError::validation(message));
     }
@@ -976,7 +995,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 }
                 print_json_capped(&value, args.flag("--verbose"));
             }
-            return Err(RunnerError::divergence(message));
+            return Err(RunnerError::divergence(message).reported_if(args.flag("--json")));
         }
     }
     let expect_text: Vec<&str> = args
@@ -1000,7 +1019,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 if args.flag("--json") {
                     print_json_capped(&payload, args.flag("--verbose"));
                 }
-                return Err(err);
+                return Err(err.reported_if(args.flag("--json")));
             }
         }
     } else {

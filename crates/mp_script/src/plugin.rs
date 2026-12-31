@@ -15,7 +15,7 @@ use crate::{ScriptConfig, ScriptError, ScriptVm};
 ///
 /// The script module may return a table exposing optional callbacks:
 /// `on_init(state)`, `on_tick(state, dt)`, `on_gesture(state, kind, x, y, dx, dy)`,
-/// `on_ui(state, widget_id, kind)`, and `on_reload(state)` for pure state migration.
+/// `on_ui(state, widget_id, kind, name)`, and `on_reload(state)` for pure state migration.
 #[derive(Clone, Debug)]
 pub struct ScriptPlugin {
     name: String,
@@ -233,14 +233,15 @@ impl ScriptRuntimeHook {
                 GestureKind::Pinch { .. } => "pinch",
                 GestureKind::TwoFingerTap { .. } => "two_finger_tap",
             };
+            let (x, y) = match ev.kind {
+                GestureKind::DragStart => (ev.start[0], ev.start[1]),
+                _ => (ev.end[0], ev.end[1]),
+            };
             let dx = ev.end[0] - ev.start[0];
             let dy = ev.end[1] - ev.start[1];
             let res = with_app_scope(app, || {
-                self.vm.call::<_, ()>(
-                    &on_gesture,
-                    (&self.state, kind, ev.end[0], ev.end[1], dx, dy),
-                    &self.name,
-                )
+                self.vm
+                    .call::<_, ()>(&on_gesture, (&self.state, kind, x, y, dx, dy), &self.name)
             });
             self.last_tick_instructions = self
                 .last_tick_instructions
@@ -274,9 +275,19 @@ impl ScriptRuntimeHook {
                 WidgetEvent::ScrollChanged { widget, .. } => (widget, "scroll"),
                 WidgetEvent::ModalDismissed { widget } => (widget, "modal_dismissed"),
             };
+            // Authored names fit exactly; never truncate a name passed to Lua.
+            let mut name_bytes = [0u8; mp_schema::MAX_WIDGET_NAME_BYTES];
+            let name = app.ui_widget_name(widget).and_then(|name| {
+                let bytes = name.as_bytes();
+                if bytes.len() > name_bytes.len() {
+                    return None;
+                }
+                name_bytes[..bytes.len()].copy_from_slice(bytes);
+                std::str::from_utf8(&name_bytes[..bytes.len()]).ok()
+            });
             let res = with_app_scope(app, || {
                 self.vm
-                    .call::<_, ()>(&on_ui, (&self.state, widget, kind), &self.name)
+                    .call::<_, ()>(&on_ui, (&self.state, widget, kind, name), &self.name)
             });
             self.last_tick_instructions = self
                 .last_tick_instructions

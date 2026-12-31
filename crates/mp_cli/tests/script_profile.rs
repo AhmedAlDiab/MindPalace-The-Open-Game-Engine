@@ -226,7 +226,7 @@ fn script_profile_reports_actual_dropped_ui_mutation_commands() {
     let overflow = dir.join("overflow.luau");
     fs::write(
         &overflow,
-        "--!strict\nlocal M = {}\nfunction M.on_tick(_state, _dt)\n  for i = 1, 300 do\n    mp.ui_text(\"w\" .. tostring(i), \"x\")\n  end\nend\nreturn M\n",
+        "--!strict\nlocal M = {}\nfunction M.on_tick(_state, _dt)\n  for i = 1, 150 do\n    mp.ui_create_badge(\"w\" .. tostring(i), \"x\")\n  end\n  for i = 1, 150 do\n    mp.ui_text(\"w\" .. tostring(i), \"y\")\n    mp.ui_toggle(\"w\" .. tostring(i), true)\n  end\nend\nreturn M\n",
     )
     .unwrap();
     let out = Command::new(mp())

@@ -38,6 +38,16 @@ pub enum Justify {
     SpaceBetween,
 }
 
+/// How a node participates in its parent's flow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Position {
+    /// Normal flex flow.
+    #[default]
+    Relative,
+    /// Out of flow, anchored by [`UIStyle::inset`].
+    Absolute,
+}
+
 /// One node's layout style, in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UIStyle {
@@ -49,6 +59,10 @@ pub struct UIStyle {
     pub padding: [f32; 4],
     /// `[left, top, right, bottom]`.
     pub margin: [f32; 4],
+    /// `[left, top, right, bottom]` inset for absolute positioning.
+    pub inset: [f32; 4],
+    /// Positioning mode.
+    pub position: Position,
     /// Gap.
     pub gap: f32,
     /// Flex direction.
@@ -68,6 +82,8 @@ impl Default for UIStyle {
             height: None,
             padding: [0.0; 4],
             margin: [0.0; 4],
+            inset: [0.0; 4],
+            position: Position::Relative,
             gap: 0.0,
             flex_direction: FlexAxis::Column,
             align_items: Align::Stretch,
@@ -109,6 +125,18 @@ impl UIStyle {
     /// Return a copy configured with margin.
     pub fn with_margin(mut self, margin: [f32; 4]) -> Self {
         self.margin = margin;
+        self
+    }
+
+    /// Return a copy configured with positioning mode.
+    pub fn with_position(mut self, position: Position) -> Self {
+        self.position = position;
+        self
+    }
+
+    /// Return a copy configured with absolute inset.
+    pub fn with_inset(mut self, inset: [f32; 4]) -> Self {
+        self.inset = inset;
         self
     }
 

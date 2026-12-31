@@ -7,27 +7,52 @@ fn default_binds_loopback_and_lan_binds_all_interfaces() {
     let local = PreviewBindConfig {
         port: 8080,
         lan: false,
+        bind: None,
     };
-    assert_eq!(local.bind_host(), "127.0.0.1");
-    assert_eq!(local.bind_addr(), "127.0.0.1:8080");
-    let local_urls = format_urls(8080, false, Some(Ipv4Addr::new(192, 168, 1, 10)));
+    assert_eq!(local.bind_ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+    assert_eq!(
+        local.bind_addr(),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080)
+    );
+    let local_urls = format_urls(
+        local.bind_addr(),
+        false,
+        Some(Ipv4Addr::new(192, 168, 1, 10)),
+    );
     assert_eq!(local_urls.local_url, "http://127.0.0.1:8080/");
     assert_eq!(local_urls.lan_url, None);
 
     let lan = PreviewBindConfig {
         port: 9000,
         lan: true,
+        bind: None,
     };
-    assert_eq!(lan.bind_host(), "0.0.0.0");
-    assert_eq!(lan.bind_addr(), "0.0.0.0:9000");
-    let lan_urls = format_urls(9000, true, Some(Ipv4Addr::new(192, 168, 1, 10)));
+    assert_eq!(lan.bind_ip(), IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    assert_eq!(
+        lan.bind_addr(),
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 9000)
+    );
+    let lan_urls = format_urls(lan.bind_addr(), true, Some(Ipv4Addr::new(192, 168, 1, 10)));
     assert_eq!(lan_urls.local_url, "http://127.0.0.1:9000/");
     assert_eq!(
         lan_urls.lan_url.as_deref(),
         Some("http://192.168.1.10:9000/")
     );
-    let fallback = format_urls(9000, true, None);
+    let fallback = format_urls(lan.bind_addr(), true, None);
     assert_eq!(fallback.lan_url.as_deref(), Some("http://0.0.0.0:9000/"));
+
+    let explicit = PreviewBindConfig {
+        port: 9000,
+        lan: false,
+        bind: Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+    };
+    assert_eq!(
+        explicit.bind_addr(),
+        SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 9000)
+    );
+    let explicit_urls = format_urls(explicit.bind_addr(), false, None);
+    assert_eq!(explicit_urls.local_url, "http://[::1]:9000/");
+    assert_eq!(explicit_urls.lan_url, None);
 }
 
 #[test]

@@ -1,20 +1,22 @@
 //! Sandboxed Luau VM with memory ceiling and deterministic instruction watchdog.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use mlua::{FromLuaMulti, IntoLuaMulti, Lua, Table, Value, VmState};
+use mlua::{FromLuaMulti, IntoLuaMulti, Lua, Table, Value};
 use mp_core::DeterministicRng;
 
 use crate::bridge::LogRing;
 use crate::sandbox::install_sandbox_with_log_ring;
-use crate::{INSTRUCTION_LIMIT_MARKER, ScriptConfig, ScriptError, map_mlua_error};
+use crate::watchdog::WatchdogGuard;
+use crate::{ScriptConfig, ScriptError, map_mlua_error};
 
 /// Owns a sandboxed Luau [`Lua`] state, RNG, watchdog, and isolated log ring.
 pub struct ScriptVm {
+    // The Lua registry anchors a clone of this watchdog for the state's
+    // lifetime, so the guard only exposes reset and counter access.
+    watchdog: WatchdogGuard,
     lua: Lua,
     config: ScriptConfig,
-    instructions: Arc<AtomicU32>,
     standalone_rng: Arc<Mutex<DeterministicRng>>,
     log_ring: Arc<Mutex<LogRing>>,
 }
@@ -25,34 +27,22 @@ impl ScriptVm {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         crate::wasm_shim::init_cpp_runtime();
         let lua = Lua::new();
-        let instructions = Arc::new(AtomicU32::new(0));
+        let watchdog = WatchdogGuard::attach(&lua, config.instruction_limit_per_tick)
+            .map_err(|err| map_mlua_error(err, "<watchdog>"))?;
         let standalone_rng = Arc::new(Mutex::new(DeterministicRng::new(config.seed)));
         let log_ring = Arc::new(Mutex::new(LogRing::new()));
-
-        let limit = config.instruction_limit_per_tick;
-        let counter = Arc::clone(&instructions);
-        lua.set_interrupt(move |_| {
-            let current = counter.fetch_add(1, Ordering::Relaxed);
-            if current >= limit {
-                return Err(mlua::Error::RuntimeError(
-                    INSTRUCTION_LIMIT_MARKER.to_owned(),
-                ));
-            }
-            Ok(VmState::Continue)
-        });
 
         let _mp = install_sandbox_with_log_ring(
             &lua,
             &config,
             Arc::clone(&standalone_rng),
-            Arc::clone(&instructions),
             Arc::clone(&log_ring),
         )?;
 
         Ok(Self {
+            watchdog,
             lua,
             config,
-            instructions,
             standalone_rng,
             log_ring,
         })
@@ -75,12 +65,12 @@ impl ScriptVm {
 
     /// Reset the per-invocation instruction watchdog counter to zero.
     pub fn reset_watchdog(&self) {
-        self.instructions.store(0, Ordering::Relaxed);
+        self.watchdog.reset();
     }
 
     /// Number of interrupt callbacks consumed by the most recent invocation.
     pub fn last_instructions(&self) -> u32 {
-        self.instructions.load(Ordering::Relaxed)
+        self.watchdog.last_instructions()
     }
 
     /// Configured per-tick instruction watchdog limit.

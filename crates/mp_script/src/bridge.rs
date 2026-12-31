@@ -9,6 +9,7 @@ mod audio;
 mod entities;
 mod math;
 mod scenes;
+mod script_api;
 mod stack;
 mod stack_err;
 mod storage;
@@ -178,6 +179,7 @@ pub(crate) fn install_bridge_with_log_ring(
     world::bind_world(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
     scenes::bind_scenes(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
     storage::bind_storage(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
+    script_api::bind_script_api(lua, mp).map_err(|err| map_mlua_error(err, "<bridge>"))?;
 
     let log_fn = lua
         .create_function(move |_, msg: mlua::LuaString| {

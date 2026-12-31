@@ -240,6 +240,11 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             "--seed",
             snap_seed.map(|seed| seed.to_string()),
         );
+        push_option(
+            &mut snap_args,
+            "--input",
+            options.input.as_deref().map(path_arg),
+        );
         push_option(&mut snap_args, "--date", snap_date.clone());
         if options.no_audio {
             snap_args.push("--no-audio".to_owned());
@@ -281,20 +286,37 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 "--seed",
                 snap_seed.map(|seed| seed.to_string()),
             );
+            push_option(
+                &mut matrix_args,
+                "--input",
+                options.input.as_deref().map(path_arg),
+            );
             push_option(&mut matrix_args, "--date", snap_date);
             if options.no_audio {
                 matrix_args.push("--no-audio".to_owned());
             }
             let matrix = run_cli_stage("matrix", &matrix_args)?;
-            let violations = matrix.value["violation_count"].as_u64().unwrap_or(0);
-            let matrix_ok = matrix.code == 0 && matrix.value["ok"] == true && violations == 0;
+            let counts = matrix_report_counts(&matrix.value);
+            let matrix_ok = matrix.code == 0
+                && matrix.value.get("ok").and_then(Value::as_bool) == Some(true)
+                && counts.is_some_and(|(_, violations)| violations == 0);
             let mut matrix_summary = json!({
                 "name": "matrix",
                 "ok": matrix_ok,
-                "profile_count": matrix.value["profile_count"].clone(),
-                "violation_count": violations,
+                "profile_count": counts.map(|(profiles, _)| profiles),
+                "violation_count": counts.map(|(_, violations)| violations),
             });
+            if counts.is_none() {
+                let message = matrix
+                    .value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.trim().is_empty())
+                    .unwrap_or("matrix report missing unsigned profile_count/violation_count");
+                matrix_summary["error"] = json!(message);
+            }
             if options.verbose
+                && counts.is_some()
                 && let Some(profiles) = matrix.value.get("profiles")
             {
                 matrix_summary["profiles"] = profiles.clone();
@@ -303,7 +325,9 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 matrix_summary["exit_code"] = json!(matrix.code);
             }
             stages.push(matrix_summary);
-            ui_problems = Some(ui_problems.unwrap_or(0) + violations);
+            if let Some((_, violations)) = counts {
+                ui_problems = Some(ui_problems.unwrap_or(0).saturating_add(violations));
+            }
             if !matrix_ok {
                 return finish(
                     &options,
@@ -441,6 +465,18 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         ui_problems,
         None,
     )
+}
+
+/// Required unsigned audit counts from a `snap --matrix --json` report.
+///
+/// Valid failing audit reports still carry both counters, so failures keep
+/// their counts. Malformed or non-audit output returns `None` instead of
+/// silently defaulting unavailable counters to zero.
+fn matrix_report_counts(value: &Value) -> Option<(u64, u64)> {
+    value.get("ok").and_then(Value::as_bool)?;
+    let profile_count = value.get("profile_count").and_then(Value::as_u64)?;
+    let violation_count = value.get("violation_count").and_then(Value::as_u64)?;
+    Some((profile_count, violation_count))
 }
 
 fn rust_stages(scope: &CargoScope, no_audio: bool) -> Vec<(&'static str, Vec<String>)> {

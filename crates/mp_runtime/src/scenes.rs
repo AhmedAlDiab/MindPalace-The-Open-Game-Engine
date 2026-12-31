@@ -277,6 +277,8 @@ impl GameApp {
         self.pointer_look.clear_scene_input();
         self.pointer_ownership.release_all_pointers();
         self.playtest_hint = crate::PlaytestHint::Playing;
+        self.playtest_progress = None;
+        self.playtest_metric = None;
         self.overlay.clear();
         self.ui_events.clear();
         self.ui_events_unscaled_seen = 0;

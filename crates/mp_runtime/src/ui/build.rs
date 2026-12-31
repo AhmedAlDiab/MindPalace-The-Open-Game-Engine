@@ -1,7 +1,7 @@
 //! Authored widget tree -> layout nodes.
 
 use mp_schema::{StackDirection, WidgetDef};
-use mp_ui::{UINode, UIStyle};
+use mp_ui::{Align, Justify, Position, UINode, UIStyle};
 
 use super::set::WidgetSet;
 #[path = "build_helpers.rs"]
@@ -172,7 +172,12 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                     widgets.modal_stack_mut().pop();
                 }
             }
-            UINode::with_children(UIStyle::column(), children)
+            let style = UIStyle::column()
+                .with_position(Position::Absolute)
+                .with_inset([0.0; 4])
+                .with_align(Align::Center)
+                .with_justify(Justify::Center);
+            UINode::with_children(style, children)
         }
         WidgetDef::ProgressBar(def) => {
             if let Some(widget) = push_named(widgets, WidgetKind::ProgressBar, index, name)

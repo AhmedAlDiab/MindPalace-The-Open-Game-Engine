@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use mp_runtime::MAX_SIM_TICKS;
 use mp_schema::{Scene, validate_scene};
 use mp_tools::shots::resolve_project_path;
+use mp_tools::snap_matrix::matrix_policy;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -418,7 +419,16 @@ fn execute(
     }
 
     if spec.matrix.unwrap_or(false) {
-        steps::eval_matrix(&mut app)?;
+        let policy =
+            matrix_policy(&manifest.game.orientation, &manifest.ui, None).map_err(|message| {
+                StepFail::new(
+                    "matrix",
+                    EXIT_VALIDATION,
+                    message,
+                    "fix [ui] target or min_touch_dp in mindpalace.toml",
+                )
+            })?;
+        steps::eval_matrix(&mut app, policy)?;
         step_names.push("matrix");
     }
 

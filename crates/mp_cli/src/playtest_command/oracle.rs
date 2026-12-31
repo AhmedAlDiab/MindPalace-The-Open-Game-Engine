@@ -53,6 +53,38 @@ pub(super) struct OracleReport {
     pub ui_probe: Option<UiTree>,
 }
 
+struct NonSpatialState {
+    progress: Option<f32>,
+    payload: Option<Value>,
+}
+
+impl NonSpatialState {
+    fn capture(app: &GameApp) -> Self {
+        let progress = app.playtest_progress();
+        let payload = progress.is_none().then(|| stable_gameplay_payload(app));
+        Self { progress, payload }
+    }
+
+    fn reset(&mut self, app: &GameApp) {
+        *self = Self::capture(app);
+    }
+
+    fn changed(&mut self, app: &GameApp) -> bool {
+        if let Some(progress) = app.playtest_progress() {
+            let changed = self.progress != Some(progress);
+            self.progress = Some(progress);
+            self.payload = None;
+            changed
+        } else {
+            self.progress = None;
+            let payload = stable_gameplay_payload(app);
+            let changed = self.payload.as_ref() != Some(&payload);
+            self.payload = Some(payload);
+            changed
+        }
+    }
+}
+
 pub(super) fn step_oracle(
     app: &mut GameApp,
     script: Option<mp_runtime::InputScript>,
@@ -64,18 +96,22 @@ pub(super) fn step_oracle(
 ) -> OracleReport {
     let base_tick = app.tick();
     let (canvas_w, canvas_h) = app.canvas_size();
-    let mut tracked = init_tracked(
-        app,
-        &app.snapshot().entities,
-        entity_sel,
-        base_tick,
-        canvas_w,
-        canvas_h,
-    );
+    let mut tracked = if non_spatial {
+        None
+    } else {
+        init_tracked(
+            app,
+            &app.snapshot().entities,
+            entity_sel,
+            base_tick,
+            canvas_w,
+            canvas_h,
+        )
+    };
     let held_intervals = script.as_ref().map(|s| s.held.clone()).unwrap_or_default();
     let has_held = !held_intervals.is_empty();
     let mut held_stuck_ticks = 0u64;
-    let mut last_state_hash = app.snapshot().state_hash;
+    let mut non_spatial_state = non_spatial.then(|| NonSpatialState::capture(app));
     let mut last_consumed_input: Option<ConsumedInput> = None;
     let mut replay = Replay::new(app, script);
     let mut ui_probe: Option<UiTree> = None;
@@ -128,6 +164,9 @@ pub(super) fn step_oracle(
             }
             PlaytestHint::AwaitingInput | PlaytestHint::Paused => {
                 held_stuck_ticks = 0;
+                if let Some(state) = non_spatial_state.as_mut() {
+                    state.reset(app);
+                }
                 if let Some(tr) = tracked.as_mut() {
                     let snap = app.snapshot();
                     if let Some(pos) = snap
@@ -172,6 +211,40 @@ pub(super) fn step_oracle(
                 };
             }
         }
+        let active = !has_held
+            || held_intervals
+                .iter()
+                .any(|h| cur_tick >= h.start_tick && cur_tick <= h.end_tick);
+        if non_spatial {
+            if !active {
+                held_stuck_ticks = 0;
+                if let Some(state) = non_spatial_state.as_mut() {
+                    state.reset(app);
+                }
+                continue;
+            }
+            let state = non_spatial_state
+                .as_mut()
+                .expect("non-spatial tracker initialised");
+            if state.changed(app) {
+                held_stuck_ticks = 0;
+            } else {
+                held_stuck_ticks += 1;
+                if held_stuck_ticks >= stuck_window {
+                    let reason = non_spatial_stagnation_reason(app, stuck_window);
+                    return OracleReport {
+                        outcome: "stuck",
+                        stuck_kind: Some("no_progress"),
+                        stagnation_reason: Some(reason.clone()),
+                        reason,
+                        last_consumed_input,
+                        tracked,
+                        ui_probe,
+                    };
+                }
+            }
+            continue;
+        }
         if tracked.is_none() {
             let snap = app.snapshot();
             tracked = init_tracked(
@@ -202,10 +275,6 @@ pub(super) fn step_oracle(
             }
         }
         if let Some(tr) = tracked.as_mut() {
-            let active = !has_held
-                || held_intervals
-                    .iter()
-                    .any(|h| cur_tick >= h.start_tick && cur_tick <= h.end_tick);
             let snap = app.snapshot();
             let Some(pos) = snap
                 .entities
@@ -253,30 +322,6 @@ pub(super) fn step_oracle(
                 held_stuck_ticks = 0;
                 continue;
             }
-            if non_spatial {
-                let hash = app.snapshot().state_hash;
-                if hash != last_state_hash {
-                    last_state_hash = hash;
-                    held_stuck_ticks = 0;
-                } else {
-                    held_stuck_ticks += 1;
-                    if held_stuck_ticks >= stuck_window {
-                        let reason = format!(
-                            "non-spatial state_hash unchanged ({hash}) over {stuck_window} ticks"
-                        );
-                        return OracleReport {
-                            outcome: "stuck",
-                            stuck_kind: Some("no_progress"),
-                            stagnation_reason: Some(reason.clone()),
-                            reason,
-                            last_consumed_input,
-                            tracked,
-                            ui_probe,
-                        };
-                    }
-                }
-                continue;
-            }
             let delta = (pos[0] - tr.anchor[0]).hypot(pos[1] - tr.anchor[1]);
             if delta >= stuck_threshold_px {
                 tr.anchor = pos;
@@ -312,12 +357,16 @@ pub(super) fn step_oracle(
         }
     }
     let (outcome, reason) = match app.playtest_hint() {
+        PlaytestHint::Won => ("won", "playtest_hint:won".to_owned()),
+        PlaytestHint::Lost => ("lost", "playtest_hint:lost".to_owned()),
         PlaytestHint::AwaitingInput => {
             ("awaiting_input", "playtest_hint:awaiting_input".to_owned())
         }
         PlaytestHint::Paused => ("paused", "playtest_hint:paused".to_owned()),
         _ => {
-            let reason = if tracked.is_none() {
+            let reason = if non_spatial {
+                "completed max ticks".to_owned()
+            } else if tracked.is_none() {
                 match entity_sel {
                     Some(sel) => format!(
                         "completed max ticks (stuck tracking disabled: target entity `{sel}` not found)"
@@ -341,6 +390,34 @@ pub(super) fn step_oracle(
         last_consumed_input,
         tracked,
         ui_probe,
+    }
+}
+
+fn stable_gameplay_payload(app: &GameApp) -> Value {
+    let snapshot = app.snapshot();
+    let mut payload = serde_json::Map::new();
+    payload.insert(
+        "entities".to_owned(),
+        serde_json::to_value(snapshot.entities).unwrap_or(Value::Null),
+    );
+    if let Some(script_state) = snapshot.script_state {
+        payload.insert("script_state".to_owned(), script_state);
+    }
+    if !snapshot.resources.is_empty() {
+        payload.insert(
+            "resources".to_owned(),
+            serde_json::to_value(snapshot.resources).unwrap_or(Value::Null),
+        );
+    }
+    Value::Object(payload)
+}
+
+fn non_spatial_stagnation_reason(app: &GameApp, stuck_window: u64) -> String {
+    match app.playtest_progress() {
+        Some(progress) => {
+            format!("non-spatial progress {progress} unchanged over {stuck_window} ticks")
+        }
+        None => format!("non-spatial gameplay state unchanged over {stuck_window} ticks"),
     }
 }
 
@@ -555,6 +632,106 @@ mod tests {
                 phase: "down".to_owned(),
             })
         );
+    }
+
+    fn static_ui_app() -> GameApp {
+        let scene: mp_schema::Scene = serde_json::from_str(
+            r#"{"version":1,"name":"pt-ui","canvas":{"width":320,"height":240},"ui":{"root":{"type":"stack","name":"panel","children":[{"type":"text","name":"label","text":"Turn 1"}]}}}"#,
+        )
+        .unwrap();
+        GameApp::from_scene(scene, 1).unwrap()
+    }
+
+    #[test]
+    fn non_spatial_semantic_progress_and_terminal_score_work_for_static_ui() {
+        let mut app = static_ui_app();
+        fn progress_tick(app: &mut GameApp) {
+            let progress = app.tick() as f32 * 0.1;
+            assert!(app.set_playtest_state("progress", Some(progress)));
+        }
+        app.add_fixed_system(mp_runtime::FixedStage::Update, progress_tick);
+        let report = step_oracle(&mut app, None, 6, 3, 1.0, Some("ghost"), true);
+        assert_eq!(report.outcome, "running");
+        assert!(report.tracked.is_none());
+        assert!(app.playtest_progress().is_some());
+
+        let mut won = static_ui_app();
+        assert!(won.set_playtest_state("won", Some(120.0)));
+        let report = step_oracle(&mut won, None, 1, 3, 1.0, None, true);
+        assert_eq!(report.outcome, "won");
+        assert_eq!(won.playtest_metric(), Some(120.0));
+    }
+
+    #[test]
+    fn non_spatial_static_ui_stagnates_without_raw_state_hash() {
+        let mut app = static_ui_app();
+        let report = step_oracle(&mut app, None, 10, 3, 1.0, Some("ghost"), true);
+        assert_eq!(report.outcome, "stuck");
+        assert_eq!(report.stuck_kind, Some("no_progress"));
+        assert!(report.tracked.is_none());
+        assert_eq!(app.tick(), 3);
+        let reason = report.stagnation_reason.unwrap();
+        assert!(reason.contains("non-spatial"), "{reason}");
+        assert!(!reason.contains("state_hash"), "{reason}");
+    }
+
+    #[test]
+    fn non_spatial_pause_and_awaiting_input_reset_stagnation() {
+        let mut app = static_ui_app();
+        fn pause_tick(app: &mut GameApp) {
+            match app.tick() {
+                3 => app.set_playtest_hint(PlaytestHint::Paused),
+                4 => app.set_playtest_hint(PlaytestHint::AwaitingInput),
+                _ => app.set_playtest_hint(PlaytestHint::Playing),
+            }
+        }
+        app.add_fixed_system(mp_runtime::FixedStage::Update, pause_tick);
+        let report = step_oracle(&mut app, None, 6, 3, 1.0, None, true);
+        assert_eq!(report.outcome, "running");
+        assert_eq!(report.stuck_kind, None);
+    }
+
+    #[test]
+    fn non_spatial_fallback_tracks_gameplay_payload_without_clocks() {
+        let mut app = static_player_app();
+        fn wiggle_every_second_tick(app: &mut GameApp) {
+            if app.tick().is_multiple_of(2)
+                && let Ok(mut tf) = app
+                    .world_mut()
+                    .get::<&mut mp_schema::Transform>(mp_core::StableId::new(1))
+            {
+                tf.x += 1.0;
+            }
+        }
+        app.add_fixed_system(mp_runtime::FixedStage::Update, wiggle_every_second_tick);
+        let report = step_oracle(&mut app, None, 6, 3, 1.0, None, true);
+        assert_eq!(report.outcome, "running");
+        assert!(report.tracked.is_none());
+    }
+
+    #[test]
+    fn forward_args_forwards_non_spatial_flag() {
+        let mut opts = super::super::PlaytestOptions {
+            path: std::path::Path::new("scene.json"),
+            input: None,
+            ticks: 5,
+            seed: Some(7),
+            stuck_window: 3,
+            entity: None,
+            from: None,
+            date: Some("2026-01-01"),
+            out: std::path::Path::new("out.png"),
+            width: None,
+            height: None,
+            json: true,
+            non_spatial: true,
+            verbose: false,
+        };
+        let args = super::super::forward_args(&opts, 7, (2026, 1, 1)).unwrap();
+        assert!(args.iter().any(|arg| arg == "--non-spatial"));
+        opts.non_spatial = false;
+        let args = super::super::forward_args(&opts, 7, (2026, 1, 1)).unwrap();
+        assert!(!args.iter().any(|arg| arg == "--non-spatial"));
     }
 
     #[test]

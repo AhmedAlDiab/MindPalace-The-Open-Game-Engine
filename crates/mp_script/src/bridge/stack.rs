@@ -32,6 +32,8 @@ enum Op {
     Color,
     KeyDown,
     KeyJustPressed,
+    WidgetId,
+    PlaytestState,
 }
 
 impl Op {
@@ -57,6 +59,8 @@ impl Op {
             Self::Color => "ui_color",
             Self::KeyDown => "key_down",
             Self::KeyJustPressed => "key_just_pressed",
+            Self::WidgetId => "ui_widget_id",
+            Self::PlaytestState => "playtest_state",
         }
     }
 }
@@ -69,6 +73,10 @@ enum Reply {
 pub(super) struct Stack(*mut ffi::lua_State);
 
 impl Stack {
+    pub(super) fn from_state(state: *mut ffi::lua_State) -> Self {
+        Self(state)
+    }
+
     pub(super) fn arity(&self) -> c_int {
         // SAFETY: the callback has not pushed any results yet.
         unsafe { ffi::lua_gettop(self.0) }
@@ -164,6 +172,9 @@ impl Stack {
                 |app, handle| app.ui_remove(handle.0),
             ),
             Op::Text => scoped(strings, |app, (name, text)| {
+                if !app.ui_has_widget(name) {
+                    return false;
+                }
                 if text.len() > mp_schema::MAX_UI_LABEL_BYTES {
                     crate::bridge::warn_truncation_if_active(
                         b"warn: mp.ui_text truncated label (>96 bytes)",
@@ -215,6 +226,25 @@ impl Stack {
             Op::KeyJustPressed => scoped(
                 || (self.arity() == 1).then(|| self.string(1)).flatten(),
                 |app, code| app.is_key_just_pressed(code),
+            ),
+            Op::WidgetId => {
+                return scoped(
+                    || self.string(1),
+                    |app, name| app.ui_widget_id(name).map(u64::from),
+                )
+                .map(Reply::Handle);
+            }
+            Op::PlaytestState => scoped(
+                || {
+                    let outcome = self.string(1)?;
+                    let metric = if self.omitted(2) {
+                        None
+                    } else {
+                        Some(strict_f32(self.number(2)?)?)
+                    };
+                    Some((outcome, metric))
+                },
+                |app, (outcome, metric)| app.set_playtest_state(outcome, metric),
             ),
         }?;
         Ok(Reply::Bool(changed))
@@ -360,6 +390,13 @@ unsafe extern "C-unwind" fn storage_get(state: *mut ffi::lua_State) -> c_int {
     }
     drop(error);
     unsafe { ffi::lua_error(state) }
+}
+
+pub(super) fn bind_script_ops(lua: &Lua, mp: &Table) -> mlua::Result<()> {
+    bind!(lua, mp, "is_key_just_pressed", KeyJustPressed);
+    bind!(lua, mp, "ui_widget_id", WidgetId);
+    bind!(lua, mp, "playtest_state", PlaytestState);
+    Ok(())
 }
 
 pub(crate) fn bind_hud(lua: &Lua, mp: &Table) -> mlua::Result<()> {

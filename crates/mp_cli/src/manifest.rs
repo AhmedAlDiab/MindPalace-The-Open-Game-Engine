@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 pub use mp_tools::manifest::{
-    AndroidSection, FeaturesSection, GameSection, ProjectSection, ScriptingSection,
+    AndroidSection, FeaturesSection, GameSection, ProjectSection, ScriptingSection, UiSection,
     ValidationSection, WebSection,
 };
 use serde::Deserialize;
@@ -44,6 +44,8 @@ pub struct Manifest {
     pub sim: Option<SimSection>,
     pub web: WebSection,
     pub validation: ValidationSection,
+    /// UI.
+    pub ui: UiSection,
 }
 
 impl From<mp_tools::manifest::Manifest> for Manifest {
@@ -59,6 +61,7 @@ impl From<mp_tools::manifest::Manifest> for Manifest {
             sim: value.sim,
             web: value.web,
             validation: value.validation,
+            ui: value.ui,
         }
     }
 }

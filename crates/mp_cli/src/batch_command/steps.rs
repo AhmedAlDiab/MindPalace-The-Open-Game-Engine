@@ -7,7 +7,7 @@ use mp_runtime::GameApp;
 use mp_runtime::ui::{WidgetKind, prepare_ui, styled_ui_for, ui_diagnostics_for};
 use mp_runtime::viewport::{canvas_to_physical_scale, physical_to_canvas_scale};
 use mp_tools::snap_matrix::{
-    DEFAULT_PROFILES, TextAuditInput, WidgetAuditInput, collect_matrix_violations,
+    MatrixPolicy, TextAuditInput, WidgetAuditInput, collect_matrix_violations_with_threshold,
 };
 
 use super::SnapStepSpec;
@@ -37,11 +37,11 @@ impl StepFail {
     }
 }
 
-pub(super) fn eval_matrix(app: &mut GameApp) -> Result<(), StepFail> {
+pub(super) fn eval_matrix(app: &mut GameApp, policy: MatrixPolicy) -> Result<(), StepFail> {
     let base_safe_area = app.safe_area();
     let canvas = app.canvas_size();
     let canvas_f = [canvas.0 as f32, canvas.1 as f32];
-    for profile in DEFAULT_PROFILES {
+    for &profile in policy.profiles {
         let surface = [profile.width, profile.height];
         let banner_h =
             profile.banner_height_px as f32 * physical_to_canvas_scale(surface, canvas_f);
@@ -49,6 +49,7 @@ pub(super) fn eval_matrix(app: &mut GameApp) -> Result<(), StepFail> {
         safe_area.bottom = safe_area.bottom.saturating_add(banner_h.ceil() as u32);
         app.set_safe_area(safe_area);
         let Some((mut tree, mut theme, font)) = styled_ui_for(app) else {
+            app.set_safe_area(base_safe_area);
             continue;
         };
         theme.font_scale *= profile.font_scale_mult;
@@ -122,8 +123,15 @@ pub(super) fn eval_matrix(app: &mut GameApp) -> Result<(), StepFail> {
                 }
             })
             .collect();
-        let violations =
-            collect_matrix_violations(&widgets, &texts, canvas_f, profile, c2p, banner_h);
+        let violations = collect_matrix_violations_with_threshold(
+            &widgets,
+            &texts,
+            canvas_f,
+            profile,
+            c2p,
+            banner_h,
+            policy.min_touch_dp,
+        );
         if let Some(first) = violations.first() {
             app.set_safe_area(base_safe_area);
             return Err(StepFail::new(

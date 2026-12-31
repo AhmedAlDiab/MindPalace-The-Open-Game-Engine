@@ -3,17 +3,20 @@
 use std::path::Path;
 
 use mp_platform::SafeAreaInsets;
-use mp_runtime::ui::{WidgetKind, prepare_ui, styled_ui_for, ui_diagnostics_for};
+use mp_runtime::ui::{
+    UiTree, WidgetKind, prepare_ui, styled_ui_for, ui_diagnostics_for, ui_style_for,
+};
 use mp_runtime::viewport::{canvas_to_physical_scale, physical_to_canvas_scale};
 use mp_runtime::{GameApp, GamePlugin};
 use mp_tools::snap_matrix::{
     MatrixProfile, MatrixProfileReport, TextAuditInput, WidgetAuditInput,
-    collect_matrix_violations, profiles_for_orientation,
+    collect_matrix_violations_with_threshold, matrix_policy,
 };
 use serde_json::json;
 
 use crate::host::{
-    Args, RunnerError, SIM_DEFAULT_DATE, load_app, load_scene, print_json_capped, validate_ticks,
+    Args, EXIT_VALIDATION, RunnerError, SIM_DEFAULT_DATE, load_app, load_scene, print_json_capped,
+    validate_ticks,
 };
 
 pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), RunnerError> {
@@ -38,7 +41,6 @@ pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), Run
             defaults.sim.as_ref(),
         ),
     )?;
-    let mut app = load_app::<G>(scene_path, seed)?;
     let date = resolve_matrix_date(
         args.value("--date")
             .or_else(|| script.as_ref().and_then(|s| s.date.as_deref())),
@@ -47,32 +49,44 @@ pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), Run
             .as_ref()
             .and_then(|sim| sim.default_date.as_deref()),
     )?;
+    let policy = matrix_policy(
+        &defaults.game.orientation,
+        &defaults.ui,
+        args.value("--matrix-profile"),
+    )
+    .map_err(RunnerError::validation)?;
+    let mut app = load_app::<G>(scene_path, seed)?;
     app.set_utc_date_override(Some(date));
-    if let Some(script) = script {
-        mp_runtime::replay::run_replay(&mut app, Some(script), tick);
-    } else if tick == 0 {
-        app.prepare_initial_frame();
+    let mut live_ui = if let Some(script) = script {
+        mp_runtime::replay::run_replay_with_ui(&mut app, Some(script), tick)
     } else {
-        app.run_ticks(tick);
-    }
+        if tick == 0 {
+            app.prepare_initial_frame();
+        } else {
+            app.run_ticks(tick);
+        }
+        None
+    };
 
-    let orientation =
-        mp_tools::manifest::Manifest::load(&mp_platform::assets::project_root(scene_path))
-            .map(|m| m.game.orientation)
-            .unwrap_or_else(|_| "portrait".to_owned());
-    let profiles = profiles_for_orientation(&orientation);
     let base_safe_area = app.safe_area();
-    let mut reports = Vec::with_capacity(profiles.len());
+    let mut reports = Vec::with_capacity(policy.profiles.len());
     let mut total_violations = 0usize;
-    for &profile in profiles {
-        let report = evaluate_profile(&mut app, canvas, base_safe_area, profile);
+    for &profile in policy.profiles {
+        let report = evaluate_profile(
+            &mut app,
+            &mut live_ui,
+            canvas,
+            base_safe_area,
+            profile,
+            policy.min_touch_dp,
+        );
         total_violations += report.violation_count;
         reports.push(report);
     }
     app.set_safe_area(base_safe_area);
     let ok = total_violations == 0;
     if args.flag("--json") {
-        let value = json!({
+        let mut value = json!({
             "ok": ok,
             "scene": scene_path.display().to_string(),
             "tick": app.tick(),
@@ -81,6 +95,12 @@ pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), Run
             "violation_count": total_violations,
             "profiles": reports,
         });
+        if !ok {
+            value["exit_code"] = json!(EXIT_VALIDATION);
+            value["error"] = json!(format!(
+                "matrix audit found {total_violations} violation(s)"
+            ));
+        }
         print_json_capped(&value, args.flag("--verbose"));
     } else {
         println!(
@@ -95,15 +115,18 @@ pub(crate) fn run_matrix<G: GamePlugin + Default>(args: &Args) -> Result<(), Run
     } else {
         Err(RunnerError::validation(format!(
             "matrix audit found {total_violations} violation(s)"
-        )))
+        ))
+        .reported_if(args.flag("--json")))
     }
 }
 
 fn evaluate_profile(
     app: &mut GameApp,
+    live_ui: &mut Option<UiTree>,
     canvas: (u32, u32),
     base_safe_area: SafeAreaInsets,
     profile: MatrixProfile,
+    min_touch_dp: f32,
 ) -> MatrixProfileReport {
     let canvas_f = [canvas.0 as f32, canvas.1 as f32];
     let surface = [profile.width, profile.height];
@@ -114,22 +137,34 @@ fn evaluate_profile(
         .bottom
         .saturating_add(banner_canvas_h.ceil() as u32);
     app.set_safe_area(safe_area);
-    let Some((mut tree, mut theme, font)) = styled_ui_for(app) else {
-        app.set_safe_area(base_safe_area);
-        return MatrixProfileReport {
-            profile: profile.name,
-            width: profile.width,
-            height: profile.height,
-            font_scale_mult: profile.font_scale_mult,
-            banner_height_px: profile.banner_height_px,
-            widget_count: 0,
-            violation_count: 0,
-            violations: Vec::new(),
-        };
-    };
+
+    let mut owned = None;
+    if live_ui.is_none() {
+        match styled_ui_for(app) {
+            Some((tree, _, _)) => owned = Some(tree),
+            None => {
+                app.set_safe_area(base_safe_area);
+                return MatrixProfileReport {
+                    profile: profile.name,
+                    width: profile.width,
+                    height: profile.height,
+                    font_scale_mult: profile.font_scale_mult,
+                    banner_height_px: profile.banner_height_px,
+                    widget_count: 0,
+                    violation_count: 0,
+                    violations: Vec::new(),
+                };
+            }
+        }
+    }
+    let (mut theme, font) = ui_style_for(app);
     theme.font_scale *= profile.font_scale_mult;
-    prepare_ui(&mut tree, app, canvas);
-    let diag = ui_diagnostics_for(&tree, &theme, font, canvas_f);
+    let tree = match live_ui.as_mut() {
+        Some(tree) => tree,
+        None => owned.as_mut().expect("tree built when live UI is absent"),
+    };
+    prepare_ui(tree, app, canvas);
+    let diag = ui_diagnostics_for(tree, &theme, font, canvas_f);
     let c2p = canvas_to_physical_scale(surface, canvas_f);
     let widgets: Vec<WidgetAuditInput> = diag
         .widgets
@@ -198,8 +233,15 @@ fn evaluate_profile(
             }
         })
         .collect();
-    let violations =
-        collect_matrix_violations(&widgets, &texts, canvas_f, profile, c2p, banner_canvas_h);
+    let violations = collect_matrix_violations_with_threshold(
+        &widgets,
+        &texts,
+        canvas_f,
+        profile,
+        c2p,
+        banner_canvas_h,
+        min_touch_dp,
+    );
     app.set_safe_area(base_safe_area);
     MatrixProfileReport {
         profile: profile.name,

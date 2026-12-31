@@ -25,9 +25,9 @@ struct ProbeResult {
     ms: u64,
 }
 
-fn run_probe(name: &'static str, bin: &str, arg: &str) -> ProbeResult {
+fn run_probe(name: &'static str, program: &Path, arg: &str) -> ProbeResult {
     let start = Instant::now();
-    let output = Command::new(bin).arg(arg).output();
+    let output = Command::new(program).arg(arg).output();
     let ms = start.elapsed().as_millis() as u64;
     match output {
         Ok(out) if out.status.success() => {
@@ -85,9 +85,17 @@ pub(crate) fn run(
     verbose: bool,
 ) -> Result<u8, CliError> {
     let total_start = Instant::now();
+    let javac = toolchain_preflight::resolve_javac_executable();
     let results: Vec<ProbeResult> = PROBES
         .iter()
-        .map(|&(name, bin, arg)| run_probe(name, bin, arg))
+        .map(|&(name, bin, arg)| {
+            let program = if name == "javac" {
+                javac.as_deref().unwrap_or(Path::new(bin))
+            } else {
+                Path::new(bin)
+            };
+            run_probe(name, program, arg)
+        })
         .collect();
     let total_ms = total_start.elapsed().as_millis() as u64;
 

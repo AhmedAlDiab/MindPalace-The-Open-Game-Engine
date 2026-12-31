@@ -6,7 +6,7 @@ use crate::GameApp;
 
 impl GameApp {
     fn script_scene_path(&self, path: &str) -> Option<PathBuf> {
-        self.asset_source.as_ref()?;
+        let source = self.asset_source.as_ref()?;
         // Inspect the original spelling before Path can erase empty or dot components.
         if path.len() > 1024
             || path.contains([':', '\\', '\0'])
@@ -17,7 +17,14 @@ impl GameApp {
         }
         // Virtual sources have an empty root. The native loader repeats containment
         // at commit time, when filesystem links may have changed.
-        mp_platform::assets::resolve_within(&self.asset_root, &self.asset_root, path).ok()
+        let resolved =
+            mp_platform::assets::resolve_within(&self.asset_root, &self.asset_root, path).ok()?;
+        // Root-backed sources can reject a missing target at request time.
+        // Virtual/memory sources keep every read deferred until commit.
+        if source.root().is_some() && source.read_bytes(&resolved).is_err() {
+            return None;
+        }
+        Some(resolved)
     }
 
     /// Accept a root-relative replacement, restarting the outgoing transition.

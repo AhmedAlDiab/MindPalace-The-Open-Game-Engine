@@ -79,6 +79,37 @@ fn virtual_paths_accept_exactly_1024_bytes_without_host_lookup() {
     assert!(game.take_scene_error().is_none());
 }
 
+#[test]
+fn fs_asset_source_rejects_missing_root_backed_scene_load() {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use mp_platform::FsAssetSource;
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root =
+        std::env::temp_dir().join(format!("mp-script-scenes-missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir(&root).unwrap();
+    let fixture = Fixture(root);
+    let mut game = app(
+        Arc::new(FsAssetSource::new(&fixture.0)),
+        r#"
+        if n == 1 then
+            assert(mp.scene_load('missing.json') == false)
+        end"#,
+    );
+    step(&mut game, 1);
+    assert_eq!(game.scene_depth(), 1);
+    assert_eq!(game.scene_revision(), 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn filesystem_links_are_checked_at_request_and_again_at_commit() {

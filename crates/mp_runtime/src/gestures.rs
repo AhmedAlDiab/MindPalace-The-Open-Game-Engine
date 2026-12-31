@@ -208,6 +208,7 @@ struct PointerTrack {
     last: [f32; 2],
     down_tick: u64,
     drag: bool,
+    crossed_drag_slop: bool,
     long_press_emitted: bool,
     long_press_cancelled: bool,
     active: bool,
@@ -221,6 +222,7 @@ impl Default for PointerTrack {
             last: [0.0; 2],
             down_tick: 0,
             drag: false,
+            crossed_drag_slop: false,
             long_press_emitted: false,
             long_press_cancelled: false,
             active: false,
@@ -348,6 +350,7 @@ impl GestureRecognizer {
             last: [touch.x, touch.y],
             down_tick: tick,
             drag: false,
+            crossed_drag_slop: false,
             long_press_emitted: false,
             long_press_cancelled: false,
             active: true,
@@ -390,13 +393,18 @@ impl GestureRecognizer {
         self.tracks[index].last = [touch.x, touch.y];
         let dx = touch.x - track.start[0];
         let dy = touch.y - track.start[1];
-        if dx * dx + dy * dy > self.config.tap_max_distance * self.config.tap_max_distance {
+        let distance_sq = dx * dx + dy * dy;
+        if distance_sq > self.config.tap_max_distance * self.config.tap_max_distance {
             self.tracks[index].long_press_cancelled = true;
+        }
+        if distance_sq >= self.config.drag_start_distance * self.config.drag_start_distance {
+            // Remember that the drag threshold was crossed even while suppressed
+            // by another pointer, so a later return cannot become a Tap.
+            self.tracks[index].crossed_drag_slop = true;
         }
         if !self.suppressed
             && !track.drag
-            && dx * dx + dy * dy
-                >= self.config.drag_start_distance * self.config.drag_start_distance
+            && distance_sq >= self.config.drag_start_distance * self.config.drag_start_distance
         {
             self.tracks[index].drag = true;
             self.emit(GestureEvent {
@@ -466,6 +474,8 @@ impl GestureRecognizer {
             let dx = touch.x - track.start[0];
             let dy = touch.y - track.start[1];
             let distance_sq = dx * dx + dy * dy;
+            let crossed_slop = track.crossed_drag_slop
+                || distance_sq >= self.config.drag_start_distance * self.config.drag_start_distance;
             if distance_sq >= self.config.swipe_min_distance * self.config.swipe_min_distance
                 && tick.saturating_sub(track.down_tick) <= self.config.swipe_max_ticks
             {
@@ -478,7 +488,8 @@ impl GestureRecognizer {
                     start: track.start,
                     end: [touch.x, touch.y],
                 });
-            } else if !track.long_press_emitted
+            } else if !crossed_slop
+                && !track.long_press_emitted
                 && distance_sq <= self.config.tap_max_distance * self.config.tap_max_distance
             {
                 self.emit(GestureEvent {
@@ -559,6 +570,10 @@ impl Default for GestureEvent {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "gestures_tests.rs"]
+mod gestures_tests;
 
 #[cfg(test)]
 mod tests {

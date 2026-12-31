@@ -3,7 +3,7 @@
 
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::{QuadBatch, QuadInstance, TextLayoutOptions, layout_text_opts_into};
-use mp_ui::UIRect;
+use mp_ui::{UINode, UIRect};
 
 use super::FontRef;
 use super::theme::UiTheme;
@@ -24,9 +24,9 @@ pub fn emit_modal_pass(
     let Some(slot) = tree.widgets().slot(modal) else {
         return;
     };
-    let Some(rect) = tree.rect(slot.node as usize) else {
+    if tree.rect(slot.node as usize).is_none() {
         return;
-    };
+    }
     let center = [canvas[0] * 0.5, canvas[1] * 0.5];
     out.push(QuadInstance::sdf(
         center,
@@ -37,12 +37,15 @@ pub fn emit_modal_pass(
         theme.lin(theme.scrim),
         0.0,
     ));
+    let Some(content) = modal_content_bounds(tree, slot.node) else {
+        return;
+    };
     let pad = theme.spacing;
     let card = UIRect {
-        x: rect.x - pad,
-        y: rect.y - pad,
-        width: rect.width + pad * 2.0,
-        height: rect.height + pad * 2.0,
+        x: content.x - pad,
+        y: content.y - pad,
+        width: content.width + pad * 2.0,
+        height: content.height + pad * 2.0,
     };
     let radius = theme.corner_radius.min(card.width.min(card.height) * 0.5);
     out.push(QuadInstance::sdf_shadowed(
@@ -58,6 +61,53 @@ pub fn emit_modal_pass(
         0.4,
         200.0,
     ));
+}
+
+fn find_modal_node<'a>(node: &'a UINode, target: usize, index: &mut usize) -> Option<&'a UINode> {
+    let current = *index;
+    *index += 1;
+    if current == target {
+        return Some(node);
+    }
+    for child in &node.children {
+        if let Some(found) = find_modal_node(child, target, index) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Union of the modal's laid-out direct children, used to size the card plate
+/// around the centered content instead of around the full-canvas modal node.
+fn modal_content_bounds(tree: &UiTree, node: u16) -> Option<UIRect> {
+    let mut index = 0;
+    let modal = find_modal_node(tree.root(), usize::from(node), &mut index)?;
+    let layout = tree.layout();
+    let mut bounds: Option<UIRect> = None;
+    let mut cursor = index;
+    for child in &modal.children {
+        if !child.hidden
+            && let Some(rect) = layout.get(cursor)
+        {
+            bounds = Some(match bounds {
+                Some(current) => {
+                    let x = current.x.min(rect.x);
+                    let y = current.y.min(rect.y);
+                    let right = (current.x + current.width).max(rect.x + rect.width);
+                    let bottom = (current.y + current.height).max(rect.y + rect.height);
+                    UIRect {
+                        x,
+                        y,
+                        width: right - x,
+                        height: bottom - y,
+                    }
+                }
+                None => rect,
+            });
+        }
+        cursor += child.node_count();
+    }
+    bounds
 }
 
 fn scrim_rect(theme: &UiTheme, rect: UIRect, z: f32, out: &mut QuadBatch) {

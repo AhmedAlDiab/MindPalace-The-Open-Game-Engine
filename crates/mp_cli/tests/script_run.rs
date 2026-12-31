@@ -82,6 +82,189 @@ fn script_run_executes_standalone_luau_and_captures_logs_and_errors() {
 }
 
 #[test]
+fn script_run_reports_watchdog_loop_as_structured_json_error() {
+    let dir = fixture_dir();
+    let looping = dir.join("loop.luau");
+    std::fs::write(
+        &looping,
+        "--!strict\nreturn { on_tick = function() while true do end end }\n",
+    )
+    .unwrap();
+
+    let out = Command::new(mp())
+        .args([
+            "script",
+            "run",
+            looping.to_str().unwrap(),
+            "--ticks",
+            "1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "watchdog failure must exit 1 without aborting: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["exit_code"], 1);
+    assert!(v["error_count"].as_u64().unwrap() >= 1);
+    let message = v["first_error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("instruction limit"),
+        "unexpected watchdog message: {message}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn script_run_replays_input_file_observably_in_luau() {
+    let dir = fixture_dir();
+    let script = dir.join("input.luau");
+    std::fs::write(
+        &script,
+        r#"--!strict
+return {
+  on_tick = function()
+    if mp.key_down("KeyW") then
+      mp.log("down")
+    else
+      mp.log("up")
+    end
+  end,
+}
+"#,
+    )
+    .unwrap();
+    let input = dir.join("replay.json");
+    std::fs::write(
+        &input,
+        r#"{"events":[{"tick":1,"phase":"key_down","key":"KeyW"},{"tick":2,"phase":"key_up","key":"KeyW"}]}"#,
+    )
+    .unwrap();
+
+    let out = Command::new(mp())
+        .arg("script")
+        .arg("run")
+        .arg(&script)
+        .arg("--ticks")
+        .arg("2")
+        .arg("--input")
+        .arg(&input)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["logs_truncated"], false);
+    assert_eq!(v["total_logs"], 2);
+    assert_eq!(v["logs"], serde_json::json!(["down", "up"]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn script_run_logs_max_bounds_retained_lines_and_reports_total() {
+    let dir = fixture_dir();
+    let script = dir.join("logs_max.luau");
+    std::fs::write(
+        &script,
+        "--!strict\nreturn { on_tick = function()\n    mp.log(\"line\")\nend }\n",
+    )
+    .unwrap();
+
+    let out = Command::new(mp())
+        .args([
+            "script",
+            "run",
+            script.to_str().unwrap(),
+            "--ticks",
+            "3",
+            "--logs-max",
+            "1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["logs"], serde_json::json!(["line"]));
+    assert_eq!(v["total_logs"], 3);
+    assert_eq!(v["logs_truncated"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn script_run_truncates_heavy_escaped_logs_but_keeps_later_error() {
+    let dir = fixture_dir();
+    let script = dir.join("heavy.luau");
+    std::fs::write(
+        &script,
+        r#"--!strict
+return {
+  on_tick = function()
+    local tick = mp.tick()
+    for i = 1, 63 do
+      mp.log(string.rep("\"\\", 50) .. tostring(tick) .. ":" .. tostring(i))
+    end
+    mp.log("")
+    if tick == 8 then error("after cap") end
+  end,
+}
+"#,
+    )
+    .unwrap();
+
+    let out = Command::new(mp())
+        .arg("script")
+        .arg("run")
+        .arg(&script)
+        .arg("--ticks")
+        .arg("8")
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        out.stdout.len() <= 32 * 1024,
+        "stdout {} bytes",
+        out.stdout.len()
+    );
+    assert!(out.stdout.ends_with(b"\n"));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["logs_truncated"], true);
+    assert_eq!(v["total_logs"], 512);
+    assert!(v["logs"].as_array().unwrap().len() < 512);
+    assert!(
+        v["logs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line.as_str() == Some(""))
+    );
+    assert_eq!(v["error_count"], 1);
+    assert!(
+        v["first_error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("after cap")
+    );
+    assert!(v.get("payload_truncated").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn validate_enforces_required_entities_from_manifest() {
     let dir = fixture_dir();
     std::fs::create_dir_all(dir.join("scenes")).unwrap();

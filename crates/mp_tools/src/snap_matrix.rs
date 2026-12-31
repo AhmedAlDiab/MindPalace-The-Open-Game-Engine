@@ -13,7 +13,7 @@ pub const WCAG_LARGE: f32 = 3.0;
 /// Banner height pixels constant.
 pub const BANNER_HEIGHT_PX: u32 = 150;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 /// Matrix profile.
 pub struct MatrixProfile {
     /// Name.
@@ -91,6 +91,82 @@ pub const LANDSCAPE_PROFILES: [MatrixProfile; 4] = [
         banner_height_px: BANNER_HEIGHT_PX,
     },
 ];
+
+/// Desktop landscape canvas profile audited when `ui.target = "desktop"`.
+pub const DESKTOP_PROFILES: [MatrixProfile; 1] = [MatrixProfile {
+    name: "desktop_16_9",
+    width: 1920,
+    height: 1080,
+    font_scale_mult: 1.0,
+    banner_height_px: 0,
+}];
+
+const LANDSCAPE_POLICY_PROFILES: [MatrixProfile; 3] = [
+    LANDSCAPE_PROFILES[0],
+    LANDSCAPE_PROFILES[1],
+    LANDSCAPE_PROFILES[2],
+];
+
+/// Resolved matrix audit policy for a project and optional CLI selector.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MatrixPolicy {
+    /// Profiles audited for the resolved target and orientation.
+    pub profiles: &'static [MatrixProfile],
+    /// Minimum interactive touch target size in dp.
+    pub min_touch_dp: f32,
+}
+
+/// Resolve matrix audit profiles and touch threshold from manifest UI settings.
+///
+/// Defaults preserve the mobile thresholds (`48dp`). `selector` comes from the
+/// internal CLI `--matrix-profile` override; `desktop` is reserved and wins
+/// over the manifest target. Desktop audits use landscape canvas profiles
+/// without phone banners.
+pub fn matrix_policy(
+    orientation: &str,
+    ui: &crate::manifest::UiSection,
+    selector: Option<&str>,
+) -> Result<MatrixPolicy, String> {
+    let mut target: &str = match ui.target.as_deref() {
+        None | Some("mobile") => "mobile",
+        Some("desktop") => "desktop",
+        Some(other) => {
+            return Err(format!(
+                "invalid ui.target `{other}`; expected `mobile` or `desktop`"
+            ));
+        }
+    };
+    if let Some(selected) = selector {
+        match selected {
+            "desktop" | "mobile" => target = selected,
+            other => {
+                return Err(format!(
+                    "invalid --matrix-profile selector `{other}`; expected `mobile` or `desktop`"
+                ));
+            }
+        }
+    }
+    let min_touch_dp = match ui.min_touch_dp {
+        Some(value) if !value.is_finite() || value < 0.0 => {
+            return Err(format!(
+                "ui.min_touch_dp must be finite and non-negative, got {value}"
+            ));
+        }
+        Some(value) => value,
+        None => MIN_TOUCH_DP,
+    };
+    let profiles: &'static [MatrixProfile] = if target == "desktop" {
+        &DESKTOP_PROFILES
+    } else if orientation == "landscape" {
+        &LANDSCAPE_POLICY_PROFILES
+    } else {
+        &DEFAULT_PROFILES
+    };
+    Ok(MatrixPolicy {
+        profiles,
+        min_touch_dp,
+    })
+}
 
 /// Select the matrix audit profiles for the given manifest orientation.
 pub fn profiles_for_orientation(orientation: &str) -> &'static [MatrixProfile; 4] {
@@ -191,9 +267,32 @@ pub fn collect_matrix_violations(
     canvas_to_phys: f32,
     banner_canvas_h: f32,
 ) -> Vec<MatrixViolation> {
+    collect_matrix_violations_with_threshold(
+        widgets,
+        texts,
+        canvas_f,
+        profile,
+        canvas_to_phys,
+        banner_canvas_h,
+        MIN_TOUCH_DP,
+    )
+}
+
+/// Evaluate all 6 matrix violation kinds for one profile with an explicit
+/// minimum interactive touch-target threshold in dp.
+pub fn collect_matrix_violations_with_threshold(
+    widgets: &[WidgetAuditInput],
+    texts: &[TextAuditInput],
+    canvas_f: [f32; 2],
+    profile: MatrixProfile,
+    canvas_to_phys: f32,
+    banner_canvas_h: f32,
+    min_touch_dp: f32,
+) -> Vec<MatrixViolation> {
     let mut out = Vec::new();
     let px_per_dp = profile.width.min(profile.height) as f32 / 360.0;
     let banner_top = canvas_f[1] - banner_canvas_h;
+    let threshold_text = min_touch_dp.to_string();
     let mut leaf_boxes: Vec<(&str, [f32; 4])> = Vec::new();
 
     for w in widgets {
@@ -228,12 +327,12 @@ pub fn collect_matrix_violations(
         if w.interactive {
             let w_dp = w.rect[2] * canvas_to_phys / px_per_dp;
             let h_dp = w.rect[3] * canvas_to_phys / px_per_dp;
-            if w_dp < MIN_TOUCH_DP - 1e-4 || h_dp < MIN_TOUCH_DP - 1e-4 {
+            if w_dp < min_touch_dp - 1e-4 || h_dp < min_touch_dp - 1e-4 {
                 out.push(violation(
                     "touch_target_too_small",
                     w.target.clone(),
                     None,
-                    format!("{w_dp:.1}x{h_dp:.1}dp < {MIN_TOUCH_DP:.0}dp"),
+                    format!("{w_dp:.1}x{h_dp:.1}dp < {threshold_text}dp"),
                 ));
             }
         }

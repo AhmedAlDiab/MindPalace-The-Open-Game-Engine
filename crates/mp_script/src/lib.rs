@@ -24,6 +24,7 @@ pub mod state_sync;
 pub mod vm;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm_shim;
+mod watchdog;
 
 pub use bridge::with_app_scope;
 pub use check::{ScriptDiagnostic, check_script_source};
@@ -41,7 +42,9 @@ pub const DEFAULT_INSTRUCTION_LIMIT: u32 = 1_000_000;
 /// Default seed used by standalone VMs when no host `GameApp` RNG is attached.
 pub const DEFAULT_SCRIPT_SEED: u64 = 0x5EED_CAFE_1234_5678;
 
-/// Sentinel error message emitted by the instruction watchdog interrupt.
+/// Exact Lua runtime error string raised by the instruction watchdog.
+pub(crate) const INSTRUCTION_BUDGET_ERROR: &str = "instruction budget exceeded";
+/// Legacy sentinel retained so existing serialized errors still map cleanly.
 pub(crate) const INSTRUCTION_LIMIT_MARKER: &str = "MP_INSTRUCTION_LIMIT";
 
 /// Resource limits and containment configuration for a [`ScriptVm`].
@@ -171,7 +174,7 @@ pub(crate) fn map_mlua_error(err: mlua::Error, file: &str) -> ScriptError {
         }
         other => {
             let msg = other.to_string();
-            if msg.contains(INSTRUCTION_LIMIT_MARKER) {
+            if msg.contains(INSTRUCTION_BUDGET_ERROR) || msg.contains(INSTRUCTION_LIMIT_MARKER) {
                 ScriptError::InstructionLimit
             } else if msg.contains("MP_SANDBOX_VIOLATION:") {
                 let clean = msg

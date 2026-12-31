@@ -115,6 +115,7 @@ pub use render_stage::{RenderStage, RenderStageFuture};
 pub mod save;
 pub mod save_migrate;
 pub mod scenes;
+mod script_api;
 mod script_scenes;
 pub mod state_diff;
 pub mod storage;
@@ -952,6 +953,8 @@ pub struct GameApp {
     pointer_look: pointer_look::PointerLookState,
     pointer_ownership: pointer_owner::PointerOwnership,
     playtest_hint: PlaytestHint,
+    playtest_progress: Option<f32>,
+    playtest_metric: Option<f32>,
     overlay: overlay::OverlayState,
     resources: BTreeMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
     serialized_resources: BTreeMap<String, serialized_resources::SerializedResourceCodec>,
@@ -1108,6 +1111,8 @@ impl GameApp {
             pointer_look: pointer_look::PointerLookState::new(),
             pointer_ownership: pointer_owner::PointerOwnership::new(),
             playtest_hint: PlaytestHint::Playing,
+            playtest_progress: None,
+            playtest_metric: None,
             overlay: overlay::OverlayState::new(),
             resources: BTreeMap::new(),
             serialized_resources: BTreeMap::new(),

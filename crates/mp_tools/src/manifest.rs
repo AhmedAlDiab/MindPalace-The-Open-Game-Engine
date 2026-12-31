@@ -27,6 +27,18 @@ pub struct Manifest {
     pub web: WebSection,
     /// Optional project validation contracts.
     pub validation: ValidationSection,
+    /// Optional UI target and touch-size contract section.
+    pub ui: UiSection,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+/// Optional `[ui]` target and touch-target contract section in `mindpalace.toml`.
+pub struct UiSection {
+    /// Target platform family (`mobile` or `desktop`).
+    pub target: Option<String>,
+    /// Minimum interactive touch target size in dp.
+    pub min_touch_dp: Option<f32>,
 }
 
 #[derive(Debug, Default, Deserialize)]

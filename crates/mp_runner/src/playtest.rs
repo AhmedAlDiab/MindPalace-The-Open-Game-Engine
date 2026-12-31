@@ -77,6 +77,7 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
         None => SIM_DEFAULT_DATE,
     };
     let out = args.value("--out").unwrap_or("playtest.png");
+    let non_spatial = args.flag("--non-spatial");
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
     app.set_utc_date_override(Some(date));
@@ -103,6 +104,7 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
         stuck_window,
         stuck_threshold_px,
         args.value("--entity"),
+        non_spatial,
     );
     let outcome = report_data.outcome;
     let stuck_kind = report_data.stuck_kind;
@@ -138,7 +140,7 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
                 args.flag("--verbose"),
             );
         }
-        return Err(RunnerError::validation(message));
+        return Err(RunnerError::validation(message).reported_if(args.flag("--json")));
     }
 
     let failed = matches!(outcome, "lost" | "stuck");
@@ -158,6 +160,8 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
         "state_hash": final_snap.state_hash,
         "stuck_window": stuck_window,
         "stuck_threshold_px": stuck_threshold_px,
+        "progress": app.playtest_progress(),
+        "score": app.playtest_metric(),
         "tracked_entity": tracked_json(report_data.tracked.as_ref(), final_snap.tick),
         "out": out,
         "width": width,
@@ -181,9 +185,10 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
         );
     }
     if failed {
-        Err(RunnerError::divergence(format!(
-            "playtest {outcome}: {reason}"
-        )))
+        Err(
+            RunnerError::divergence(format!("playtest {outcome}: {reason}"))
+                .reported_if(args.flag("--json")),
+        )
     } else {
         Ok(())
     }

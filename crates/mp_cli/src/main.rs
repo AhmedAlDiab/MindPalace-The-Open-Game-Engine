@@ -676,7 +676,7 @@ enum Command {
         #[arg(long, conflicts_with_all = ["gif", "filmstrip"])]
         tick: Option<u64>,
         /// Input replay JSON script to apply before rendering.
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries"])]
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["shots", "diff", "queries"])]
         input: Option<PathBuf>,
         /// Deterministic RNG seed.
         #[arg(long)]
@@ -857,7 +857,7 @@ enum Command {
         /// Emit KV-cache-stable JSON.
         #[arg(long)]
         json: bool,
-        /// Use state-hash progress instead of spatial entity movement for non-spatial UI/card games.
+        /// Use semantic progress (with gameplay snapshot fallback) instead of spatial entity movement for non-spatial UI/card games.
         #[arg(long = "non-spatial")]
         non_spatial: bool,
         /// Bypass the 32 KB `--json` stdout cap.
@@ -988,6 +988,9 @@ enum Command {
         /// Opt into binding the web preview server to `0.0.0.0` for LAN access.
         #[arg(long)]
         lan: bool,
+        /// Bind the web preview server to an explicit IP address.
+        #[arg(long, conflicts_with = "lan")]
+        bind: Option<std::net::IpAddr>,
         /// Project directory or scene file.
         #[arg(default_value = ".")]
         path: PathBuf,
@@ -1370,8 +1373,14 @@ enum ScriptCommand {
         #[arg(long, default_value_t = 1)]
         ticks: u64,
         /// Deterministic RNG seed override.
-        #[arg(long, default_value_t = 0)]
-        seed: u64,
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Optional replay JSON input file.
+        #[arg(long)]
+        input: Option<PathBuf>,
+        /// Maximum number of log lines to retain.
+        #[arg(long = "logs-max")]
+        logs_max: Option<usize>,
         /// Optional explicit scene JSON file.
         #[arg(long)]
         scene: Option<PathBuf>,
@@ -2329,10 +2338,25 @@ fn main() -> ExitCode {
                     json_output: json,
                 })
             } else if matrix {
+                let (matrix_profile, cargo_profile) = match profile.as_deref() {
+                    Some("desktop") => (Some("desktop"), None),
+                    Some("mobile") => (Some("mobile"), None),
+                    other => (None, other),
+                };
                 match scene {
-                    Some(scene) => {
-                        snap_matrix::run_matrix(&scene, tick, seed, date.as_deref(), verbose, json)
-                    }
+                    Some(scene) => snap_matrix::run_matrix(snap_matrix::MatrixOptions {
+                        scene_path: &scene,
+                        tick,
+                        input: input.as_deref(),
+                        seed,
+                        date: date.as_deref(),
+                        matrix_profile,
+                        cargo_profile,
+                        no_build,
+                        no_audio,
+                        verbose,
+                        json_output: json,
+                    }),
                     None => Err(CliError::validation("snap --matrix requires --scene FILE")),
                 }
             } else if !queries.is_empty() {
@@ -2560,6 +2584,8 @@ fn main() -> ExitCode {
                 path,
                 ticks,
                 seed,
+                input,
+                logs_max,
                 scene,
                 json,
                 verbose,
@@ -2567,6 +2593,8 @@ fn main() -> ExitCode {
                 path,
                 ticks,
                 seed,
+                input,
+                logs_max,
                 scene,
                 json,
                 verbose,
@@ -2798,13 +2826,15 @@ fn main() -> ExitCode {
             shader,
             port,
             lan,
+            bind,
             path,
         } => {
-            if port.is_some() || lan {
+            if port.is_some() || lan || bind.is_some() {
                 preview_server::serve_web_dir(
                     &path,
                     port.unwrap_or(preview_server::DEFAULT_PORT),
                     lan,
+                    bind,
                 )
             } else {
                 cmd_preview(&path, phone_frame, &overlays, shader.as_deref())

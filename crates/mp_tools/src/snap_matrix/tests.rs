@@ -166,3 +166,100 @@ fn overlapping_sibling_buttons_still_trigger_overlap() {
         "overlapping sibling buttons must trigger overlap: {violations:?}"
     );
 }
+
+fn ui_section(target: Option<&str>, min_touch_dp: Option<f32>) -> crate::manifest::UiSection {
+    crate::manifest::UiSection {
+        target: target.map(str::to_owned),
+        min_touch_dp,
+    }
+}
+
+#[test]
+fn matrix_policy_defaults_preserve_mobile_thresholds_and_landscape_skips_banners() {
+    let portrait = matrix_policy("portrait", &ui_section(None, None), None).unwrap();
+    assert_eq!(portrait.profiles.len(), 4);
+    assert_eq!(
+        portrait
+            .profiles
+            .iter()
+            .map(|profile| profile.name)
+            .collect::<Vec<_>>(),
+        [
+            "phone_9_16",
+            "phone_9_20",
+            "phone_9_20_scale_112",
+            "phone_9_20_banner_150",
+        ]
+    );
+    assert_eq!(portrait.min_touch_dp, MIN_TOUCH_DP);
+
+    let landscape = matrix_policy("landscape", &ui_section(None, None), None).unwrap();
+    assert_eq!(
+        landscape
+            .profiles
+            .iter()
+            .map(|profile| profile.name)
+            .collect::<Vec<_>>(),
+        ["phone_16_9", "phone_20_9", "phone_20_9_scale_112"]
+    );
+    assert!(
+        landscape
+            .profiles
+            .iter()
+            .all(|profile| profile.banner_height_px == 0),
+        "landscape policy must skip banner profiles: {:?}",
+        landscape.profiles
+    );
+    assert_eq!(landscape.min_touch_dp, MIN_TOUCH_DP);
+}
+
+#[test]
+fn matrix_policy_desktop_selector_and_manifest_target_select_desktop_profile() {
+    let selected = matrix_policy("portrait", &ui_section(None, None), Some("desktop")).unwrap();
+    assert_eq!(selected.profiles.len(), 1);
+    assert_eq!(selected.profiles[0].name, "desktop_16_9");
+    assert_eq!(selected.profiles[0].width, 1920);
+    assert_eq!(selected.profiles[0].height, 1080);
+    assert_eq!(selected.profiles[0].banner_height_px, 0);
+    assert_eq!(selected.min_touch_dp, MIN_TOUCH_DP);
+
+    let manifest_desktop =
+        matrix_policy("landscape", &ui_section(Some("desktop"), None), None).unwrap();
+    assert_eq!(manifest_desktop.profiles.len(), 1);
+    assert_eq!(manifest_desktop.profiles[0].name, "desktop_16_9");
+
+    let mobile_override = matrix_policy(
+        "portrait",
+        &ui_section(Some("desktop"), None),
+        Some("mobile"),
+    )
+    .unwrap();
+    assert_eq!(mobile_override.profiles.len(), 4);
+    assert_eq!(mobile_override.profiles[0].name, "phone_9_16");
+}
+
+#[test]
+fn matrix_policy_honors_custom_touch_threshold_and_rejects_invalid_settings() {
+    let default_ui =
+        matrix_policy("portrait", &crate::manifest::UiSection::default(), None).unwrap();
+    assert_eq!(default_ui.min_touch_dp, MIN_TOUCH_DP);
+
+    let custom = matrix_policy("portrait", &ui_section(None, Some(60.0)), None).unwrap();
+    assert_eq!(custom.min_touch_dp, 60.0);
+
+    let invalid_target =
+        matrix_policy("portrait", &ui_section(Some("tablet"), None), None).unwrap_err();
+    assert!(invalid_target.contains("ui.target"), "{invalid_target}");
+
+    let invalid_selector =
+        matrix_policy("portrait", &ui_section(None, None), Some("tablet")).unwrap_err();
+    assert!(
+        invalid_selector.contains("--matrix-profile"),
+        "{invalid_selector}"
+    );
+
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+        let error = matrix_policy("portrait", &ui_section(None, Some(bad)), None).unwrap_err();
+        assert!(error.contains("min_touch_dp"), "{error}");
+    }
+}

@@ -48,6 +48,46 @@ impl GameApp {
         true
     }
 
+    /// Add or replace a tilemap legend entry for `ch`.
+    ///
+    /// Accepts printable ASCII (`0x20..=0x7e`) except the reserved empty
+    /// cells `' '` and `'.'`. Rejects empty frames, frames without a
+    /// non-empty [`Tilemap::atlas`], missing entities/tilemaps and invalid
+    /// characters. Existing `color` and `tag` fields are preserved.
+    pub fn tilemap_set_legend(
+        &mut self,
+        id: StableId,
+        ch: char,
+        frame: Option<String>,
+        solid: bool,
+    ) -> bool {
+        if !ch.is_ascii() || !(0x20..=0x7e).contains(&(ch as u8)) || matches!(ch, ' ' | '.') {
+            return false;
+        }
+        let Ok(mut tilemap) = self.world.get::<&mut Tilemap>(id) else {
+            return false;
+        };
+        if let Some(frame) = &frame {
+            if frame.trim().is_empty() {
+                return false;
+            }
+            if tilemap
+                .atlas
+                .as_deref()
+                .is_none_or(|atlas| atlas.trim().is_empty())
+            {
+                return false;
+            }
+        }
+        let mut key_buf = [0u8; 4];
+        let key = ch.encode_utf8(&mut key_buf);
+        let mut def = tilemap.legend.get(key).cloned().unwrap_or_default();
+        def.frame = frame;
+        def.solid = solid;
+        tilemap.legend.insert(key.to_owned(), def);
+        true
+    }
+
     /// Update [`SpriteOptions::depth_hint`] from each entity's world `Transform.y * scale`.
     ///
     /// Inserts [`SpriteOptions`] when missing and preserves any existing `additive` flag.

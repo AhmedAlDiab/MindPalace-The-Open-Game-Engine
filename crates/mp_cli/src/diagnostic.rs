@@ -26,7 +26,8 @@ pub struct RunOptions {
     pub date: Option<String>,
 }
 
-fn load_run(options: &RunOptions) -> Result<(GameApp, Option<InputScript>), CliError> {
+/// Load the scene, launch defaults, replay script, and UTC date override for a run.
+pub(crate) fn load_run(options: &RunOptions) -> Result<(GameApp, Option<InputScript>), CliError> {
     let script = options
         .input
         .as_deref()

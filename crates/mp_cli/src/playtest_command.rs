@@ -163,6 +163,8 @@ pub(crate) fn run(opts: PlaytestOptions<'_>) -> Result<u8, CliError> {
         "state_hash": final_snap.state_hash,
         "stuck_window": stuck_window,
         "stuck_threshold_px": stuck_threshold_px,
+        "progress": app.playtest_progress(),
+        "score": app.playtest_metric(),
         "tracked_entity": tracked_json(report_data.tracked.as_ref(), final_snap.tick),
         "out": opts.out.display().to_string(),
         "width": width,
@@ -232,6 +234,9 @@ fn forward_args(
     }
     if let Some(h) = opts.height {
         args.extend(["--height".to_owned(), h.to_string()]);
+    }
+    if opts.non_spatial {
+        args.push("--non-spatial".to_owned());
     }
     if opts.json {
         args.push("--json".to_owned());

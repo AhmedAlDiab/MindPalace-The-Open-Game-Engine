@@ -245,11 +245,21 @@ fn snap_matrix_landscape_manifest_uses_landscape_profiles_and_skip_matrix_works(
     let json = stdout_json(&out);
     assert_eq!(out.status.code(), Some(0), "{json}");
     assert_eq!(json["ok"], true);
-    assert_eq!(json["profile_count"], 4);
+    assert_eq!(json["profile_count"], 3);
     assert_eq!(json["violation_count"], 0);
     assert_eq!(json["profiles"][0]["profile"], "phone_16_9");
     assert_eq!(json["profiles"][0]["width"], 1920);
     assert_eq!(json["profiles"][0]["height"], 1080);
+    let profiles = json["profiles"].as_array().unwrap();
+    assert_eq!(profiles.len(), 3);
+    for profile in profiles {
+        let name = profile["profile"].as_str().unwrap();
+        assert!(
+            !name.contains("banner"),
+            "landscape profiles must skip banners: {profile}"
+        );
+        assert_eq!(profile["banner_height_px"], 0, "{profile}");
+    }
 
     let check_out = run(&[
         "check",
@@ -269,5 +279,188 @@ fn snap_matrix_landscape_manifest_uses_landscape_profiles_and_skip_matrix_works(
         .expect("matrix stage present");
     assert_eq!(matrix_stage["skipped"], true);
     assert_eq!(matrix_stage["reason"], "--skip-matrix requested");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn snap_matrix_failure_json_and_verbose_emit_one_complete_envelope() {
+    let dir = fixture_dir("snap-matrix-failure-envelope");
+    let scene = dir.join("scene.json");
+    write(
+        &scene,
+        &ui_scene(
+            1080,
+            2400,
+            r#"{
+    "root": {
+      "type": "stack",
+      "direction": "column",
+      "padding": [24, 24, 24, 24],
+      "children": [
+        { "name": "tiny_btn", "type": "button", "label": "Go", "width": 40, "height": 40 }
+      ]
+    }
+  }"#,
+        ),
+    );
+    for verbose in [false, true] {
+        let mut args = vec![
+            "snap",
+            "--scene",
+            scene.to_str().unwrap(),
+            "--matrix",
+            "--json",
+        ];
+        if verbose {
+            args.push("--verbose");
+        }
+        let out = run(&args);
+        let json = stdout_json(&out);
+        assert_eq!(out.status.code(), Some(1), "{json}");
+        assert_eq!(json["ok"], false, "{json}");
+        assert_eq!(json["exit_code"], 1, "{json}");
+        assert!(
+            json["error"]
+                .as_str()
+                .is_some_and(|error| !error.is_empty() && error.contains("violation")),
+            "failure envelope must include an error: {json}"
+        );
+        assert_eq!(json["profile_count"], 4, "{json}");
+        let violations = json["violation_count"].as_u64().unwrap();
+        assert!(violations >= 1, "{json}");
+        let profiles = json["profiles"].as_array().unwrap();
+        assert_eq!(profiles.len(), 4, "{json}");
+        let sum: u64 = profiles
+            .iter()
+            .map(|profile| profile["violation_count"].as_u64().unwrap())
+            .sum();
+        assert_eq!(sum, violations, "{json}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn snap_matrix_profile_desktop_selector_audits_only_desktop_16_9() {
+    let dir = fixture_dir("snap-matrix-desktop-selector");
+    let scene = dir.join("scene.json");
+    write(
+        &scene,
+        &ui_scene(
+            1280,
+            720,
+            r#"{
+    "root": {
+      "type": "stack",
+      "direction": "row",
+      "padding": [24, 24, 24, 24],
+      "gap": 24,
+      "children": [
+        { "name": "play_btn", "type": "button", "label": "Play", "width": 160, "height": 110 }
+      ]
+    }
+  }"#,
+        ),
+    );
+    let out = run(&[
+        "snap",
+        "--scene",
+        scene.to_str().unwrap(),
+        "--matrix",
+        "--profile",
+        "desktop",
+        "--json",
+    ]);
+    let json = stdout_json(&out);
+    assert_eq!(out.status.code(), Some(0), "{json}");
+    assert_eq!(json["ok"], true, "{json}");
+    assert_eq!(json["profile_count"], 1, "{json}");
+    assert_eq!(json["profiles"].as_array().map(Vec::len), Some(1), "{json}");
+    assert_eq!(json["profiles"][0]["profile"], "desktop_16_9", "{json}");
+    assert_eq!(json["profiles"][0]["banner_height_px"], 0, "{json}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn snap_matrix_manifest_ui_desktop_custom_touch_and_input_replay() {
+    let dir = fixture_dir("snap-matrix-ui-desktop-input");
+    write(
+        &dir.join("mindpalace.toml"),
+        "[game]\nid = \"com.example.ui\"\norientation = \"portrait\"\n\n\
+         [ui]\ntarget = \"desktop\"\nmin_touch_dp = 60.0\n",
+    );
+    let scene = dir.join("scenes/main.scene.json");
+    std::fs::create_dir_all(scene.parent().unwrap()).unwrap();
+    write(
+        &scene,
+        r#"{
+  "version": 1,
+  "name": "matrix_ui_desktop",
+  "canvas": { "width": 1280, "height": 720, "background": [0.05, 0.05, 0.08, 1.0] },
+  "ui": {
+    "root": {
+      "type": "stack",
+      "direction": "row",
+      "padding": [24, 24, 24, 24],
+      "children": [
+        { "name": "play_btn", "type": "button", "label": "Play", "width": 160, "height": 110 }
+      ]
+    }
+  },
+  "root_entities": [
+    { "id": 1, "components": { "Transform": { "x": 0.0, "y": 0.0 } } }
+  ]
+}"#,
+    );
+    let input = dir.join("replay.json");
+    write(
+        &input,
+        r#"{"events":[{"tick":1,"target":1,"x":16.0,"y":16.0,"phase":"down"}]}"#,
+    );
+
+    let run_args = || {
+        run(&[
+            "snap",
+            "--scene",
+            scene.to_str().unwrap(),
+            "--matrix",
+            "--tick",
+            "2",
+            "--input",
+            input.to_str().unwrap(),
+            "--json",
+        ])
+    };
+
+    let out = run_args();
+    let json = stdout_json(&out);
+    assert_eq!(out.status.code(), Some(1), "{json}");
+    assert_eq!(json["profile_count"], 1, "{json}");
+    assert_eq!(json["profiles"][0]["profile"], "desktop_16_9", "{json}");
+    assert!(
+        json["profiles"][0]["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "touch_target_too_small"
+                && v["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("< 60dp"))),
+        "custom min_touch_dp must be enforced: {json}"
+    );
+
+    write(
+        &dir.join("mindpalace.toml"),
+        "[game]\nid = \"com.example.ui\"\norientation = \"portrait\"\n\n\
+         [ui]\ntarget = \"desktop\"\nmin_touch_dp = 50.0\n",
+    );
+    let ok_out = run_args();
+    let ok_json = stdout_json(&ok_out);
+    assert_eq!(ok_out.status.code(), Some(0), "{ok_json}");
+    assert_eq!(ok_json["profile_count"], 1, "{ok_json}");
+    assert_eq!(
+        ok_json["profiles"][0]["profile"], "desktop_16_9",
+        "{ok_json}"
+    );
+    assert_eq!(ok_json["violation_count"], 0, "{ok_json}");
     std::fs::remove_dir_all(dir).unwrap();
 }

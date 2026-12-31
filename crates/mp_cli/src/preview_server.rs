@@ -1,10 +1,10 @@
-//! Opt-in static HTTP preview server for `mp preview --port / --lan`.
+//! Opt-in static HTTP preview server for `mp preview --port / --lan / --bind`.
 //!
-//! Binds strictly to `127.0.0.1` by default. Only when `--lan` is passed does
-//! it bind to `0.0.0.0:<port>` and print a non-loopback local IPv4 URL hint.
+//! Binds to `127.0.0.1` by default, `0.0.0.0:<port>` with `--lan`, or an
+//! explicit `--bind` IP address, and prints the URL for the actual local address.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,17 +27,23 @@ pub(crate) struct PreviewBindConfig {
     pub(crate) port: u16,
     /// When true, bind `0.0.0.0`; otherwise bind `127.0.0.1`.
     pub(crate) lan: bool,
+    /// Explicit IP address to bind, overriding the loopback/LAN default.
+    pub(crate) bind: Option<IpAddr>,
 }
 
 impl PreviewBindConfig {
-    /// Host IP string to bind.
-    pub(crate) fn bind_host(self) -> &'static str {
-        if self.lan { "0.0.0.0" } else { "127.0.0.1" }
+    /// IP address selected for listening.
+    pub(crate) fn bind_ip(self) -> IpAddr {
+        match self.bind {
+            Some(ip) => ip,
+            None if self.lan => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            None => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        }
     }
 
-    /// Full `host:port` socket address string.
-    pub(crate) fn bind_addr(self) -> String {
-        format!("{}:{}", self.bind_host(), self.port)
+    /// Full socket address to bind.
+    pub(crate) fn bind_addr(self) -> SocketAddr {
+        SocketAddr::new(self.bind_ip(), self.port)
     }
 }
 
@@ -60,12 +66,27 @@ pub(crate) fn detect_lan_ipv4() -> Option<Ipv4Addr> {
     }
 }
 
-/// Format local and optional LAN URLs without mutating network state.
-pub(crate) fn format_urls(port: u16, lan: bool, lan_ip: Option<Ipv4Addr>) -> PreviewUrls {
-    let local_url = format!("http://127.0.0.1:{port}/");
+fn format_socket_url(addr: SocketAddr) -> String {
+    match addr {
+        SocketAddr::V4(addr) => format!("http://{}:{}/", addr.ip(), addr.port()),
+        SocketAddr::V6(addr) => format!("http://[{}]:{}/", addr.ip(), addr.port()),
+    }
+}
+
+fn display_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        other => other,
+    }
+}
+
+/// Format local and optional LAN URLs for the server's actual bound address.
+pub(crate) fn format_urls(addr: SocketAddr, lan: bool, lan_ip: Option<Ipv4Addr>) -> PreviewUrls {
+    let local_url = format_socket_url(SocketAddr::new(display_ip(addr.ip()), addr.port()));
     let lan_url = lan.then(|| {
-        let host = lan_ip.map_or_else(|| "0.0.0.0".to_owned(), |ip| ip.to_string());
-        format!("http://{host}:{port}/")
+        let host = lan_ip.map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), IpAddr::V4);
+        format_socket_url(SocketAddr::new(host, addr.port()))
     });
     PreviewUrls { local_url, lan_url }
 }
@@ -216,15 +237,20 @@ fn dispatch_client(
 }
 
 /// Start the static preview HTTP server for a built web bundle directory.
-pub(crate) fn serve_web_dir(path: &Path, port: u16, lan: bool) -> Result<u8, CliError> {
+pub(crate) fn serve_web_dir(
+    path: &Path,
+    port: u16,
+    lan: bool,
+    bind: Option<IpAddr>,
+) -> Result<u8, CliError> {
     let root = Arc::new(resolve_web_root(path)?);
     let active = Arc::new(AtomicUsize::new(0));
-    let config = PreviewBindConfig { port, lan };
+    let config = PreviewBindConfig { port, lan, bind };
     let listener = TcpListener::bind(config.bind_addr())
         .map_err(|e| CliError::toolchain(format!("could not bind {}: {e}", config.bind_addr())))?;
-    let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    let actual_addr = listener.local_addr().unwrap_or_else(|_| config.bind_addr());
     let lan_ip = lan.then(detect_lan_ipv4).flatten();
-    let urls = format_urls(actual_port, lan, lan_ip);
+    let urls = format_urls(actual_addr, lan, lan_ip);
     println!("serving {} on {}", root.display(), urls.local_url);
     if let Some(lan_url) = urls.lan_url {
         println!("LAN: {lan_url}");

@@ -20,6 +20,8 @@ fn jdk_version_parser_accepts_17_and_21() {
     assert!(is_supported_jdk("javac 21.0.5"));
     assert!(!is_supported_jdk("javac 11.0.22"));
     assert!(!is_supported_jdk("no version here"));
+    assert_eq!(parse_jdk_major("openjdk version \"21.0.5\""), Some(21));
+    assert_eq!(parse_jdk_major("no version here"), None);
 }
 
 #[test]
@@ -62,6 +64,34 @@ fn warns_when_jre_present_without_javac() {
         warnings
             .iter()
             .any(|w| w.contains("JRE found without javac; install full JDK 21")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn warns_when_java_and_javac_majors_mismatch() {
+    let extras = DoctorExtras {
+        rustfmt: Some("rustfmt 1.0".to_owned()),
+        clippy: Some("clippy 0.1".to_owned()),
+        cargo_ndk: Some("cargo-ndk 4.0".to_owned()),
+        jdk: Some("javac 17.0.12".to_owned()),
+        java: Some("openjdk version \"21.0.5\"".to_owned()),
+        jdk_ok: false,
+        rustc_ok: true,
+        linux: crate::doctor_linux::LinuxDesktopProbes::probe(),
+        sccache: None,
+        shared_target_dir: None,
+        ndk_llvm_error: None,
+        android_targets: vec![
+            "aarch64-linux-android".to_owned(),
+            "x86_64-linux-android".to_owned(),
+        ],
+    };
+    let warnings = extras.warnings();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("major versions differ") && w.contains("21") && w.contains("17")),
         "{warnings:?}"
     );
 }

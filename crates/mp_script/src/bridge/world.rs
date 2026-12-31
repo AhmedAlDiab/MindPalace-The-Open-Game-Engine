@@ -6,7 +6,8 @@ use mp_runtime::{CameraFollow, GameApp};
 use mp_schema::Tilemap;
 
 use super::args::{
-    exact_id, exact_index, printable_ascii, scoped, strict_f32, strict_finite_f64, unit_channel,
+    exact_id, exact_index, printable_ascii, scoped, strict_f32, strict_finite_f64, strict_str,
+    unit_channel,
 };
 
 pub(super) fn bind_world(lua: &Lua, mp: &Table) -> mlua::Result<()> {
@@ -96,7 +97,30 @@ pub(super) fn bind_world(lua: &Lua, mp: &Table) -> mlua::Result<()> {
                 |app, (id, col, row, ascii)| set_tile(app, id, col, row, ascii),
             )
         })?;
-    mp.set("tile_set", tile_set)
+    mp.set("tile_set", tile_set)?;
+
+    let legend_add =
+        lua.create_function(|_, (id, ch, frame, solid): (Value, Value, Value, Value)| {
+            scoped(
+                || {
+                    let id = exact_id(id)?;
+                    let ch = char::from(printable_ascii(ch)?);
+                    let frame = if matches!(&frame, Value::Nil) {
+                        None
+                    } else {
+                        Some(strict_str(&frame)?)
+                    };
+                    let Value::Boolean(solid) = solid else {
+                        return None;
+                    };
+                    Some((id, ch, frame, solid))
+                },
+                |app, (id, ch, frame, solid)| {
+                    app.tilemap_set_legend(id, ch, frame.map(|s| String::from(&*s)), solid)
+                },
+            )
+        })?;
+    mp.set("legend_add", legend_add)
 }
 
 fn valid_tile(tilemap: &Tilemap, byte: u8) -> bool {
