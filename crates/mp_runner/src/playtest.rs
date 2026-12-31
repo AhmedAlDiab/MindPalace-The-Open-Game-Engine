@@ -80,6 +80,7 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
     app.set_utc_date_override(Some(date));
+    let mut restore_counts: Option<snapshot::RestoreCounts> = None;
     if let Some(from_arg) = args.value("--from") {
         if let Ok(start_tick) = from_arg.parse::<u64>() {
             app.run_ticks(validate_ticks("--from", start_tick)?);
@@ -90,7 +91,8 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
             let snap: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
                 RunnerError::validation(format!("invalid --from snapshot {from_arg}: {e}"))
             })?;
-            snapshot::restore_snapshot(&mut app, &snap).map_err(RunnerError::validation)?;
+            restore_counts =
+                Some(snapshot::restore_snapshot(&mut app, &snap).map_err(RunnerError::validation)?);
         }
     }
 
@@ -161,6 +163,11 @@ pub(crate) fn run_playtest<G: GamePlugin + Default>(args: &Args) -> Result<(), R
         "width": width,
         "height": height,
     });
+    if let Some(counts) = restore_counts {
+        value["restored_entities"] = json!(counts.restored_entities);
+        value["skipped_entities"] = json!(counts.skipped_entities);
+        value["skipped_components"] = json!(counts.skipped_components);
+    }
     if failed {
         value["exit_code"] = json!(EXIT_DIVERGENCE);
         value["error"] = json!(format!("playtest ended with outcome `{outcome}`: {reason}"));

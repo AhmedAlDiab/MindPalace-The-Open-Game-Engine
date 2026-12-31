@@ -293,6 +293,14 @@ impl GameApp {
         self.load_data_bytes_capped(reference, MAX_DATA_BYTES)
     }
 
+    /// Return the pixel dimensions `[width, height]` of `frame` inside a loaded atlas.
+    pub fn atlas_frame_size(&self, asset_ref: &str, frame: &str) -> Option<[f32; 2]> {
+        self.atlases
+            .get(asset_ref)
+            .and_then(|atlas| atlas.meta.frames.get(frame))
+            .map(|f| [f.w as f32, f.h as f32])
+    }
+
     /// Read raw gameplay data bytes relative to the current scene with an explicit
     /// upper bound clamped to [`MAX_DATA_BYTES`].
     pub fn load_data_bytes_capped(
@@ -324,4 +332,50 @@ fn exhausted_allocator_does_not_wrap_or_commit_a_partial_scan() {
     assert!(slots.allocate().is_err());
     assert_eq!(slots.next, u32::MAX - 1);
     assert_eq!(slots.occupied, BTreeMap::from([(u32::MAX - 1, 1)]));
+}
+
+#[cfg(test)]
+#[test]
+fn atlas_frame_size_returns_loaded_frame_dimensions() {
+    use mp_schema::assets::{AtlasFilter, AtlasFrame};
+    let scene: mp_schema::Scene =
+        serde_json::from_str(r#"{"name":"atlas","canvas":{"width":640,"height":480}}"#).unwrap();
+    let mut app = GameApp::from_scene(scene, 1).unwrap();
+    let mut frames = BTreeMap::new();
+    frames.insert(
+        "hero".to_owned(),
+        AtlasFrame {
+            x: 0,
+            y: 0,
+            w: 48,
+            h: 64,
+            source_w: Some(48),
+            source_h: Some(64),
+            trim_x: Some(0),
+            trim_y: Some(0),
+        },
+    );
+    app.atlases.insert(
+        "sprites.atlas.json".to_owned(),
+        AtlasAsset {
+            reference: "sprites.atlas.json".to_owned(),
+            meta_path: Path::new("sprites.atlas.json").to_path_buf(),
+            image_path: Path::new("sprites.png").to_path_buf(),
+            meta: AtlasMeta {
+                version: 1,
+                image: "sprites.png".to_owned(),
+                width: 96,
+                height: 128,
+                filter: AtlasFilter::Nearest,
+                frames,
+            },
+            texture_slot_id: 1,
+        },
+    );
+    assert_eq!(
+        app.atlas_frame_size("sprites.atlas.json", "hero"),
+        Some([48.0, 64.0])
+    );
+    assert_eq!(app.atlas_frame_size("sprites.atlas.json", "missing"), None);
+    assert_eq!(app.atlas_frame_size("missing.atlas.json", "hero"), None);
 }

@@ -50,3 +50,13 @@ pub(super) fn draw_text(
         x = x.saturating_add(6);
     }
 }
+
+pub(super) fn blit_cell(dst: &mut [u8], dst_w: u32, src: &[u8], w: u32, h: u32, ox: u32, oy: u32) {
+    let row_bytes = (w as usize) * 4;
+    for y in 0..h {
+        let src_start = (y as usize) * row_bytes;
+        let dst_start = (((oy + y) * dst_w + ox) as usize) * 4;
+        dst[dst_start..dst_start + row_bytes]
+            .copy_from_slice(&src[src_start..src_start + row_bytes]);
+    }
+}

@@ -1,6 +1,7 @@
 //! Immutable, pre-decoded audio clips shared with the real-time thread.
 
 use crate::{CHANNELS, DEFAULT_SAMPLE_RATE};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// A stable index into a [`ClipBank`].
@@ -69,6 +70,7 @@ impl Clip {
 #[derive(Debug, Default)]
 pub struct ClipBank {
     clips: Vec<Clip>,
+    names: BTreeMap<String, ClipId>,
 }
 
 impl ClipBank {
@@ -91,6 +93,20 @@ impl ClipBank {
         }
         self.clips.push(clip);
         Ok(ClipId(id))
+    }
+
+    /// Adds a named owned clip and returns its stable ID.
+    ///
+    /// Panics only if the bank exceeds `u32::MAX + 1` clips.
+    pub fn add_named(&mut self, name: &str, clip: Clip) -> ClipId {
+        let id = self.add_clip(clip).expect("ClipBank capacity exceeded");
+        self.names.insert(name.to_owned(), id);
+        id
+    }
+
+    /// Looks up a previously registered named clip ID without allocating.
+    pub fn clip_id(&self, name: &str) -> Option<ClipId> {
+        self.names.get(name).copied()
     }
 
     /// Returns `(peak_abs, rms)` amplitude for `id`, or `None` if `id` is out of range.
@@ -221,5 +237,20 @@ mod tests {
         assert_eq!(shared.clip_peak_rms(first), Some((0.0, 0.0)));
         assert_eq!(shared.clip_peak_rms(second), Some((1.0, 1.0)));
         assert_eq!(shared.clip_peak_rms(ClipId(99)), None);
+    }
+
+    #[test]
+    fn named_clips_lookup_deterministically() {
+        let mut bank = ClipBank::new();
+        let jump = Clip::new([0.5, -0.5]).unwrap();
+        let coin = Clip::new([0.25, 0.25]).unwrap();
+        let jump_id = bank.add_named("jump", jump);
+        let coin_id = bank.add_named("coin", coin);
+        assert_eq!(bank.clip_id("jump"), Some(jump_id));
+        assert_eq!(bank.clip_id("coin"), Some(coin_id));
+        assert_eq!(bank.clip_id("missing"), None);
+        let shared = bank.into_shared();
+        assert_eq!(shared.clip_id("jump"), Some(jump_id));
+        assert_eq!(shared.clip_id("coin"), Some(coin_id));
     }
 }

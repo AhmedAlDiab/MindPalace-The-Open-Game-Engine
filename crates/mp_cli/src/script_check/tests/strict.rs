@@ -65,9 +65,13 @@ local sx, sy = mp.scale(id)
 mp.set_pos(id, x or 0, y or 0)
 mp.set_scale(id, sx or 1, sy or 1)
 mp.set_rot(id, mp.rot(id) or 0)
+local _bx, _by, _bw, _bh = mp.bounds(id)
 mp.set_visible(id, mp.visible(id) == true)
 mp.set_frame(id, "idle")
 mp.set_tint(id, 1, 1, 1, 1)
+mp.set_alpha(id, 0.5)
+mp.set_border(id, 1, 0, 0, 1, 2)
+mp.set_corner_radius(id, 4)
 mp.tween_pos(id, 0, 0, 1)
 mp.stop_tween(id)
 mp.camera_follow(id)
@@ -75,6 +79,7 @@ mp.camera_set_position(mp.cos(0), mp.sin(0))
 mp.camera_set_zoom(1)
 mp.camera_shake(mp.rng())
 mp.tile_set(id, 0, 0, mp.tile_get(id, 0, 0) or 32)
+mp.pick(0, 0)
 mp.storage_set("key", mp.storage_get("key") or "value")
 mp.storage_save("key", "value")
 mp.storage_load("key")
@@ -113,7 +118,7 @@ fn scaffold_and_all_declared_calls_pass() {
         .skip(1)
         .map(|call| call.split_once('(').unwrap().0)
         .collect();
-    assert_eq!(declared.len(), 52);
+    assert_eq!(declared.len(), 57);
     assert_eq!(called, declared);
     positive(
         "scaffold_and_all_declared_calls_pass",

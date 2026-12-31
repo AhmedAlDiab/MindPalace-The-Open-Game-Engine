@@ -68,6 +68,79 @@ impl GameApp {
         changed
     }
 
+    /// Set the border color and stroke width on an entity's [`ShapeSdf`] component.
+    pub fn set_shape_border(&mut self, id: StableId, rgba: [f32; 4], width: f32) -> bool {
+        if !rgba.iter().all(|v| (0.0..=1.0).contains(v)) || !width.is_finite() || width < 0.0 {
+            return false;
+        }
+        let Some(entity) = self.entity(id) else {
+            return false;
+        };
+        let Ok(mut shape) = self.world.world_mut().get::<&mut ShapeSdf>(entity) else {
+            return false;
+        };
+        shape.border = rgba;
+        shape.border_width = width;
+        true
+    }
+
+    /// Set the corner radius on an entity's [`ShapeSdf`] component.
+    pub fn set_shape_corner_radius(&mut self, id: StableId, radius: f32) -> bool {
+        if !radius.is_finite() || radius < 0.0 {
+            return false;
+        }
+        let Some(entity) = self.entity(id) else {
+            return false;
+        };
+        let Ok(mut shape) = self.world.world_mut().get::<&mut ShapeSdf>(entity) else {
+            return false;
+        };
+        shape.corner_radius = radius;
+        true
+    }
+
+    /// Set the alpha channel on an entity's [`SpriteRenderer`] and/or [`ShapeSdf`].
+    pub fn set_alpha(&mut self, id: StableId, alpha: f32) -> bool {
+        if !(0.0..=1.0).contains(&alpha) {
+            return false;
+        }
+        let Some(entity) = self.entity(id) else {
+            return false;
+        };
+        let world = self.world.world_mut();
+        let mut changed = false;
+        if let Ok(mut sprite) = world.get::<&mut SpriteRenderer>(entity) {
+            sprite.color[3] = alpha;
+            changed = true;
+        }
+        if let Ok(mut shape) = world.get::<&mut ShapeSdf>(entity) {
+            shape.fill[3] = alpha;
+            shape.border[3] = alpha;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Return the axis-aligned world bounds `[x, y, w, h]` of an entity, if present.
+    pub fn entity_bounds(&self, id: StableId) -> Option<[f32; 4]> {
+        let entity = self.entity(id)?;
+        let ecs = self.world().world();
+        let tr = ecs.get::<&Transform>(entity).ok()?;
+        let sx = tr.scale_x.abs();
+        let sy = tr.scale_y.abs();
+        let (w, h) = if let Ok(shape) = ecs.get::<&ShapeSdf>(entity) {
+            (shape.size[0].abs() * sx, shape.size[1].abs() * sy)
+        } else if let Ok(sprite) = ecs.get::<&SpriteRenderer>(entity) {
+            let (bw, bh) = self
+                .atlas_frame_size(&sprite.atlas, &sprite.frame)
+                .map_or((32.0, 32.0), |[w, h]| (w, h));
+            (bw.abs() * sx, bh.abs() * sy)
+        } else {
+            return None;
+        };
+        Some([tr.x - w * 0.5, tr.y - h * 0.5, w, h])
+    }
+
     /// Start or retarget the script position tween from the current transform.
     /// Zero seconds finishes on the next positive motion step, even below epsilon.
     pub fn tween_script_position(&mut self, id: StableId, x: f32, y: f32, seconds: f32) -> bool {

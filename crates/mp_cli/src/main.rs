@@ -89,6 +89,7 @@ mod script_profile;
 mod script_run;
 mod serve_command;
 mod signing;
+mod sim_storage;
 mod sim_targets;
 mod sim_until;
 mod snap_diff;
@@ -509,6 +510,18 @@ enum Command {
         /// Include sorted `targets` (`widgets` and `entities`) in `--json` output.
         #[arg(long = "dump-targets")]
         dump_targets: bool,
+        /// Include plugin probe key/value pairs in `--json` output.
+        #[arg(long)]
+        probe: bool,
+        /// Directory used to load and atomically persist headless storage slots.
+        #[arg(long = "storage-dir", value_name = "DIR")]
+        storage_dir: Option<PathBuf>,
+        /// Pre-seed a storage key before tick 0 (`key=value`; repeatable).
+        #[arg(long = "storage-seed", value_name = "KEY=VAL")]
+        storage_seed: Vec<String>,
+        /// Include sorted `storage` key/value pairs in `--json` output.
+        #[arg(long = "dump-storage")]
+        dump_storage: bool,
         /// Fail with exit code 3 when `state_hash` differs from this value.
         #[arg(long)]
         expect: Option<String>,
@@ -663,7 +676,7 @@ enum Command {
         #[arg(long, conflicts_with_all = ["gif", "filmstrip"])]
         tick: Option<u64>,
         /// Input replay JSON script to apply before rendering.
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "filmstrip", "gif"])]
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries"])]
         input: Option<PathBuf>,
         /// Deterministic RNG seed.
         #[arg(long)]
@@ -2089,6 +2102,10 @@ fn main() -> ExitCode {
             dump_state,
             visible_only,
             dump_targets,
+            probe,
+            storage_dir,
+            storage_seed,
+            dump_storage,
             expect,
             expect_state,
             until,
@@ -2115,6 +2132,10 @@ fn main() -> ExitCode {
                 timings,
                 visible_only,
                 dump_targets,
+                probe,
+                storage_dir,
+                storage_seed,
+                dump_storage,
                 metrics,
                 until,
                 date,
@@ -2245,6 +2266,7 @@ fn main() -> ExitCode {
                 match scene {
                     Some(scene) => snap_gif::run(snap_gif::GifOptions {
                         scene_path: &scene,
+                        input: input.as_deref(),
                         seed,
                         date: date.as_deref(),
                         out: out.as_deref().unwrap_or_else(|| Path::new("snap.gif")),
@@ -2264,6 +2286,7 @@ fn main() -> ExitCode {
                 match scene {
                     Some(scene) => snap_filmstrip::run(snap_filmstrip::FilmstripOptions {
                         scene_path: &scene,
+                        input: input.as_deref(),
                         seed,
                         date: date.as_deref(),
                         out: out.as_deref().unwrap_or_else(|| Path::new("filmstrip.png")),
@@ -3564,6 +3587,10 @@ struct SimOutput {
     timings: bool,
     visible_only: bool,
     dump_targets: bool,
+    probe: bool,
+    storage_dir: Option<PathBuf>,
+    storage_seed: Vec<String>,
+    dump_storage: bool,
     /// Optional deterministic per-frame metrics format (`json`, `jsonl`, `csv`).
     metrics: Option<String>,
     /// Optional early-stop predicate (`<entity>.<Component>.<field>==<value>`).
@@ -3711,6 +3738,21 @@ fn cmd_sim(
         if output.dump_targets {
             args.push("--dump-targets".to_owned());
         }
+        if output.probe {
+            args.push("--probe".to_owned());
+        }
+        if let Some(dir) = output.storage_dir.as_deref() {
+            args.extend([
+                "--storage-dir".to_owned(),
+                absolute_path(dir)?.display().to_string(),
+            ]);
+        }
+        for seed_entry in &output.storage_seed {
+            args.extend(["--storage-seed".to_owned(), seed_entry.clone()]);
+        }
+        if output.dump_storage {
+            args.push("--dump-storage".to_owned());
+        }
         if json_output {
             args.push("--json".to_owned());
         }
@@ -3768,10 +3810,12 @@ fn cmd_sim(
         .map(mp_tools::sim_metrics::MetricsFormat::parse)
         .transpose()
         .map_err(CliError::validation)?;
+    let storage_seeds = sim_storage::parse_seeds(&output.storage_seed)?;
     // Simulation never reads the wall clock: a daily seed must replay.
     app.set_headless(true);
     app.set_utc_date_override(Some(date));
     app.set_utc_timestamp_override(output.time);
+    sim_storage::load_into_app(&mut app, output.storage_dir.as_deref(), &storage_seeds)?;
     let mut stopped_early = false;
     let mut matched_tick: Option<u64> = None;
     let mut step_samples_ms: Vec<f64> = if timings {
@@ -3813,6 +3857,7 @@ fn cmd_sim(
         diagnostic::run_replay(&mut app, script, ticks);
         None
     };
+    sim_storage::drain_and_persist(&mut app, output.storage_dir.as_deref())?;
     let snapshot = app.snapshot();
     let canonical = app.canonical_state_string();
     let elapsed = started.elapsed();
@@ -3969,6 +4014,12 @@ fn cmd_sim(
         }
         if output.dump_targets {
             value["targets"] = sim_targets::dump_targets_json(app.scene(), &snapshot);
+        }
+        if output.probe {
+            value["probe"] = json!({});
+        }
+        if output.dump_storage {
+            value["storage"] = sim_storage::dump_json(&app);
         }
         if timings {
             value["elapsed_ms"] = json!((elapsed_ms * 1000.0).round() / 1000.0);

@@ -83,6 +83,15 @@ pub fn run<G: GamePlugin + Default>() -> ExitCode {
     run_with_args::<G>(&args)
 }
 
+/// Run the compiled game host using a pre-constructed plugin instance.
+///
+/// Mirrors [`run`] without requiring `G: Default`, allowing callers to inject
+/// runtime configuration into the plugin before scene entities load.
+pub fn run_with<G: GamePlugin>(plugin: G) -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    run_with_plugin_and_args(&plugin, &args)
+}
+
 /// Run the compiled game host using an explicit argument slice.
 pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
     let Some((command, args)) = raw.split_first() else {
@@ -96,7 +105,7 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
         }
         "sim" if wants_help(args) => {
             println!(
-                "usage: game sim [--path DIR] [--scene FILE] [--ticks N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--time SECS] [--expect HASH] [--expect-state FILE] [--dump-state FILE] [--visible-only] [--metrics json|jsonl|csv] [--timings] [--json] [--verbose]"
+                "usage: game sim [--path DIR] [--scene FILE] [--ticks N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--time SECS] [--expect HASH] [--expect-state FILE] [--dump-state FILE] [--visible-only] [--probe] [--storage-dir DIR] [--storage-seed KEY=VAL] [--dump-storage] [--metrics json|jsonl|csv] [--timings] [--json] [--verbose]"
             );
             return ExitCode::SUCCESS;
         }
@@ -124,6 +133,36 @@ pub fn run_with_args<G: GamePlugin + Default>(raw: &[String]) -> ExitCode {
             return ExitCode::from(EXIT_VALIDATION);
         }
     };
+    finish_command(command, args, result)
+}
+
+/// Run the `sim` command using a pre-constructed plugin and explicit arguments.
+pub fn run_with_plugin_and_args<G: GamePlugin>(plugin: &G, raw: &[String]) -> ExitCode {
+    let Some((command, args)) = raw.split_first() else {
+        eprintln!("{}", usage());
+        return ExitCode::from(EXIT_VALIDATION);
+    };
+    let result = match command.as_str() {
+        "-h" | "--help" => {
+            println!("{}", usage());
+            return ExitCode::SUCCESS;
+        }
+        "sim" if wants_help(args) => {
+            println!(
+                "usage: game sim [--path DIR] [--scene FILE] [--ticks N] [--seed N] [--input FILE] [--date YYYY-MM-DD] [--time SECS] [--expect HASH] [--expect-state FILE] [--dump-state FILE] [--visible-only] [--probe] [--storage-dir DIR] [--storage-seed KEY=VAL] [--dump-storage] [--metrics json|jsonl|csv] [--timings] [--json] [--verbose]"
+            );
+            return ExitCode::SUCCESS;
+        }
+        "sim" => sim_with_plugin(plugin, args),
+        _ => {
+            eprintln!("{}", usage());
+            return ExitCode::from(EXIT_VALIDATION);
+        }
+    };
+    finish_command(command, args, result)
+}
+
+fn finish_command(command: &str, args: &[String], result: Result<(), RunnerError>) -> ExitCode {
     let json_flag = args.iter().any(|a| a == "--json");
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -162,7 +201,14 @@ impl Args {
     pub(crate) fn parse(command: &str, args: &[String]) -> Result<Self, RunnerError> {
         let (flags, values): (&[&str], &[&str]) = match command {
             "sim" => (
-                &["--json", "--timings", "--verbose", "--visible-only"],
+                &[
+                    "--json",
+                    "--timings",
+                    "--verbose",
+                    "--visible-only",
+                    "--probe",
+                    "--dump-storage",
+                ],
                 &[
                     "--path",
                     "--scene",
@@ -176,6 +222,8 @@ impl Args {
                     "--until",
                     "--dump-state",
                     "--metrics",
+                    "--storage-dir",
+                    "--storage-seed",
                 ],
             ),
             "snap" => (
@@ -283,6 +331,7 @@ impl Args {
             }
             if key != "--query"
                 && key != "--expect-text"
+                && key != "--storage-seed"
                 && parsed.values.iter().any(|(previous, _)| previous == key)
             {
                 return Err(RunnerError::validation(format!(
@@ -365,6 +414,11 @@ pub(crate) fn validate_ticks(flag: &str, value: u64) -> Result<u64, RunnerError>
 }
 
 fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
+    let plugin = G::default();
+    sim_with_plugin(&plugin, raw)
+}
+
+fn sim_with_plugin<G: GamePlugin>(plugin: &G, raw: &[String]) -> Result<(), RunnerError> {
     let args = Args::parse("sim", raw)?;
     if args.value("--time").is_some() && args.value("--date").is_some() {
         return Err(RunnerError::validation(
@@ -384,7 +438,8 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         ),
     )?;
     let started = Instant::now();
-    let mut app = load_app::<G>(&scene_path, seed)?;
+    let scene = load_scene(&scene_path)?;
+    let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, plugin)?;
     // The CLI always forwards `--date`; standalone runs default to the same
     // reproducible day so a daily seed replays under `cargo run` too.
     let date = match args
@@ -408,11 +463,16 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         .map(mp_tools::sim_metrics::MetricsFormat::parse)
         .transpose()
         .map_err(RunnerError::validation)?;
+    let storage_dir = args.value("--storage-dir").map(Path::new);
+    let storage_seed_raw = args.values_all("--storage-seed");
+    let storage_seed_refs: Vec<&str> = storage_seed_raw.iter().map(String::as_str).collect();
+    let storage_seeds = crate::sim_storage::parse_seeds(&storage_seed_refs)?;
     app.set_headless(true);
     app.set_utc_date_override(Some(date));
     if args.value("--time").is_some() {
         app.set_utc_timestamp_override(Some(args.number("--time", 0i64)?));
     }
+    crate::sim_storage::load_into_app(&mut app, storage_dir, &storage_seeds)?;
     let until_pred = args
         .value("--until")
         .map(checks::UntilPredicate::parse)
@@ -459,6 +519,7 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         run_sim_replay(&mut app, script, ticks);
         None
     };
+    crate::sim_storage::drain_and_persist(&mut app, storage_dir)?;
     app.emit_runtime_hook_logs_to(|msg| eprintln!("[mp_script] {msg}"));
     if let Some(err) = app.script_error() {
         let message = format!("script error: {err}");
@@ -602,6 +663,17 @@ fn sim<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         if stopped_early {
             value["stopped_early"] = json!(true);
             value["matched_tick"] = json!(matched_tick);
+        }
+        if args.flag("--probe") {
+            let probe_map: serde_json::Map<String, Value> = plugin
+                .probe(&app)
+                .into_iter()
+                .map(|(k, v)| (k, Value::String(v)))
+                .collect();
+            value["probe"] = Value::Object(probe_map);
+        }
+        if args.flag("--dump-storage") {
+            value["storage"] = crate::sim_storage::dump_json(&app);
         }
         if args.flag("--dump-targets") {
             let mut entities: Vec<(u64, String)> = snapshot

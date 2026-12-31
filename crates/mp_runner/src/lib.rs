@@ -29,6 +29,8 @@ mod query;
 #[cfg(not(target_os = "android"))]
 mod shots;
 #[cfg(not(target_os = "android"))]
+mod sim_storage;
+#[cfg(not(target_os = "android"))]
 mod snap_app;
 
 pub use mp_runtime::{FixedStage, GameApp, GamePlugin};

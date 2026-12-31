@@ -6,6 +6,7 @@
 -- is "written", "value", "missing", "deleted", "corrupted", "bad_payload", or "failed" with detail,
 -- or `(nil, nil, nil)` when empty. Use `storage_poll` to distinguish failed writes from durable ones.
 local mp: {
+    bounds: (id: number) -> (number?, number?, number?, number?),
     camera_follow: (id: number) -> boolean,
     camera_set_position: (x: number, y: number) -> boolean,
     camera_set_zoom: (zoom: number) -> boolean,
@@ -19,6 +20,7 @@ local mp: {
     key_just_pressed: (code: string) -> boolean,
     keys_pressed: () -> { string },
     log: (message: string) -> (),
+    pick: (x: number, y: number) -> number?,
     play_note: (wave: string, hz: number, seconds: number, gain: number?, bus: string?) -> boolean,
     play_sfx: (clip: number, gain: number?, pitch: number?, bus: string?) -> boolean,
     pos: (id: number) -> (number?, number?),
@@ -29,6 +31,9 @@ local mp: {
     scene_load: (path: string) -> boolean,
     scene_pop: () -> boolean,
     scene_push: (path: string) -> boolean,
+    set_alpha: (id: number, alpha: number) -> boolean,
+    set_border: (id: number, r: number, g: number, b: number, a: number, width: number) -> boolean,
+    set_corner_radius: (id: number, radius: number) -> boolean,
     set_frame: (id: number, frame: string) -> boolean,
     set_pos: (id: number, x: number, y: number) -> boolean,
     set_rot: (id: number, radians: number) -> boolean,

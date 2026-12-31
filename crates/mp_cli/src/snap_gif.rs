@@ -20,6 +20,7 @@ const MAX_DELAY_MS: u32 = 10_000;
 /// Parameters for `mp snap --gif`.
 pub(crate) struct GifOptions<'a> {
     pub(crate) scene_path: &'a Path,
+    pub(crate) input: Option<&'a Path>,
     pub(crate) seed: Option<u64>,
     pub(crate) date: Option<&'a str>,
     pub(crate) out: &'a Path,
@@ -95,12 +96,19 @@ pub(crate) fn run(opts: GifOptions<'_>) -> Result<u8, CliError> {
     let ticks = parse_tick_list(&opts)?;
     let scene_file = project::resolve_scene(opts.scene_path)?;
     let settings = manifest::Manifest::for_input(&scene_file)?;
-    let seed = opts
-        .seed
-        .unwrap_or_else(|| mp_tools::launch_defaults::effective_seed(None, settings.sim.as_ref()));
+    let script = opts
+        .input
+        .map(crate::diagnostic::read_input_script)
+        .transpose()?;
+    let seed = opts.seed.unwrap_or_else(|| {
+        mp_tools::launch_defaults::effective_seed(
+            script.as_ref().and_then(|s| s.seed),
+            settings.sim.as_ref(),
+        )
+    });
     let date = sim_date(
         opts.date,
-        None,
+        script.as_ref().and_then(|s| s.date.as_deref()),
         settings
             .sim
             .as_ref()
@@ -139,7 +147,7 @@ pub(crate) fn run(opts: GifOptions<'_>) -> Result<u8, CliError> {
         if tick == 0 {
             app.prepare_initial_frame();
         } else {
-            app.run_ticks(tick);
+            crate::diagnostic::run_replay(&mut app, script.clone(), tick);
         }
         let _textures = crate::upload_headless_assets(&app, &mut renderer)?;
         let viewport = Some(crate::fit_viewport(

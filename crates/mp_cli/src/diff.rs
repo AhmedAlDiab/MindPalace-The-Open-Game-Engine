@@ -12,6 +12,9 @@ use serde_json::json;
 
 use crate::{CliError, EXIT_DIVERGENCE, print_json_with};
 
+#[path = "scene_diff.rs"]
+mod scene_diff;
+
 /// Compare `a` and `b` and report the first `limit` differences.
 pub fn cmd_diff(
     a: &Path,
@@ -23,6 +26,22 @@ pub fn cmd_diff(
     let left = read_state(a)?;
     let right = read_state(b)?;
     let limit = limit.unwrap_or(DEFAULT_DIFF_LIMIT).max(1);
+    if let Some(scene_diff) = scene_diff::try_diff_scenes(&left, &right, limit) {
+        if json_output {
+            let mut report = scene_diff.to_json(&a.display().to_string(), &b.display().to_string());
+            if !scene_diff.is_empty() {
+                crate::failure_fields(&mut report, EXIT_DIVERGENCE, "scene files differ");
+            }
+            print_json_with(&report, verbose);
+        } else {
+            scene_diff.print_text();
+        }
+        return Ok(if scene_diff.is_empty() {
+            0
+        } else {
+            EXIT_DIVERGENCE
+        });
+    }
     let diff = diff_state_json(&left, &right, limit).map_err(|error| {
         CliError::validation(format!("could not parse canonical state: {error}"))
     })?;

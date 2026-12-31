@@ -8,7 +8,9 @@ use mp_runtime::GamePlugin;
 use serde_json::json;
 
 use crate::host::render::{LayerMode, new_stage, render_frame};
-use crate::host::{Args, RunnerError, SIM_DEFAULT_DATE, load_app_with_plugin, load_scene};
+use crate::host::{
+    Args, RunnerError, SIM_DEFAULT_DATE, load_app_with_plugin, load_scene, read_input_script,
+};
 
 const MAX_FRAMES: usize = 32;
 const DEFAULT_COUNT: usize = 8;
@@ -74,16 +76,23 @@ pub(crate) fn run_filmstrip<G: GamePlugin + Default>(args: &Args) -> Result<(), 
     let scene = load_scene(&scene_path)?;
     let defaults = mp_tools::launch_defaults::LaunchDefaults::load(&scene_path)
         .map_err(RunnerError::validation)?;
+    let script = args.value("--input").map(read_input_script).transpose()?;
     let seed = args.number(
         "--seed",
-        mp_tools::launch_defaults::effective_seed(None, defaults.sim.as_ref()),
+        mp_tools::launch_defaults::effective_seed(
+            script.as_ref().and_then(|s| s.seed),
+            defaults.sim.as_ref(),
+        ),
     )?;
-    let date = match args.value("--date").or_else(|| {
-        defaults
-            .sim
-            .as_ref()
-            .and_then(|sim| sim.default_date.as_deref())
-    }) {
+    let date = match args
+        .value("--date")
+        .or_else(|| script.as_ref().and_then(|s| s.date.as_deref()))
+        .or_else(|| {
+            defaults
+                .sim
+                .as_ref()
+                .and_then(|sim| sim.default_date.as_deref())
+        }) {
         Some(text) => mp_runtime::calendar::parse_utc_date(text).ok_or_else(|| {
             RunnerError::validation(format!(
                 "invalid --date {text}: expected YYYY-MM-DD (for example 2026-01-01)"
@@ -138,7 +147,7 @@ pub(crate) fn run_filmstrip<G: GamePlugin + Default>(args: &Args) -> Result<(), 
         if tick == 0 {
             app.prepare_initial_frame();
         } else {
-            app.run_ticks(tick);
+            mp_runtime::replay::run_replay(&mut app, script.clone(), tick);
         }
         let (rgba, _) = render_frame(
             &mut app,

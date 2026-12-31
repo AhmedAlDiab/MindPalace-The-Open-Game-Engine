@@ -51,6 +51,7 @@ fn vm_registers_exactly_the_expected_mp_functions() {
     assert_eq!(
         names,
         [
+            "bounds",
             "camera_follow",
             "camera_set_position",
             "camera_set_zoom",
@@ -64,6 +65,7 @@ fn vm_registers_exactly_the_expected_mp_functions() {
             "key_just_pressed",
             "keys_pressed",
             "log",
+            "pick",
             "play_note",
             "play_sfx",
             "pos",
@@ -74,6 +76,9 @@ fn vm_registers_exactly_the_expected_mp_functions() {
             "scene_load",
             "scene_pop",
             "scene_push",
+            "set_alpha",
+            "set_border",
+            "set_corner_radius",
             "set_frame",
             "set_pos",
             "set_rot",

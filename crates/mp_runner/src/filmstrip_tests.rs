@@ -94,3 +94,45 @@ fn filmstrip_renders_plugin_render_stage() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn filmstrip_replays_input_script_across_frames() {
+    let dir = std::env::temp_dir().join(format!("mp-runner-filmstrip-in-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let scene = dir.join("scene.json");
+    let input = dir.join("input.json");
+    let out = dir.join("filmstrip.png");
+    std::fs::write(
+        &scene,
+        r#"{"version":1,"name":"fs-in","canvas":{"width":64,"height":64,"background":[0.0,0.0,0.0,1.0]},"root_entities":[]}"#,
+    )
+    .expect("write scene");
+    std::fs::write(
+        &input,
+        r#"{"seed":77,"date":"2026-06-15","events":[{"tick":1,"phase":"key_down","key":"ArrowRight"}]}"#,
+    )
+    .expect("write input");
+
+    let args = vec![
+        "snap".to_owned(),
+        "--filmstrip".to_owned(),
+        "--scene".to_owned(),
+        scene.display().to_string(),
+        "--input".to_owned(),
+        input.display().to_string(),
+        "--ticks".to_owned(),
+        "0,3".to_owned(),
+        "--width".to_owned(),
+        "32".to_owned(),
+        "--height".to_owned(),
+        "32".to_owned(),
+        "--out".to_owned(),
+        out.display().to_string(),
+        "--json".to_owned(),
+    ];
+    let code = run_with_args::<CountingStagePlugin>(&args);
+    assert_eq!(code, ExitCode::SUCCESS, "filmstrip --input must succeed");
+    assert!(out.is_file(), "filmstrip png must be written");
+    let _ = std::fs::remove_dir_all(&dir);
+}

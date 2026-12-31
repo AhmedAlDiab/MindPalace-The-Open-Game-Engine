@@ -20,6 +20,7 @@ mod font;
 /// Parameters for `mp snap --filmstrip`.
 pub(crate) struct FilmstripOptions<'a> {
     pub(crate) scene_path: &'a Path,
+    pub(crate) input: Option<&'a Path>,
     pub(crate) seed: Option<u64>,
     pub(crate) date: Option<&'a str>,
     pub(crate) out: &'a Path,
@@ -89,12 +90,19 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
     let ticks = parse_tick_list(&opts)?;
     let scene_file = project::resolve_scene(opts.scene_path)?;
     let settings = manifest::Manifest::for_input(&scene_file)?;
-    let seed = opts
-        .seed
-        .unwrap_or_else(|| mp_tools::launch_defaults::effective_seed(None, settings.sim.as_ref()));
+    let script = opts
+        .input
+        .map(crate::diagnostic::read_input_script)
+        .transpose()?;
+    let seed = opts.seed.unwrap_or_else(|| {
+        mp_tools::launch_defaults::effective_seed(
+            script.as_ref().and_then(|s| s.seed),
+            settings.sim.as_ref(),
+        )
+    });
     let date = sim_date(
         opts.date,
-        None,
+        script.as_ref().and_then(|s| s.date.as_deref()),
         settings
             .sim
             .as_ref()
@@ -114,6 +122,12 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
             "--out".to_owned(),
             crate::absolute_path(opts.out)?.display().to_string(),
         ];
+        if let Some(input) = opts.input {
+            args.extend([
+                "--input".to_owned(),
+                crate::absolute_path(input)?.display().to_string(),
+            ]);
+        }
         if let Some(w) = opts.width {
             args.extend(["--width".to_owned(), w.to_string()]);
         }
@@ -196,7 +210,7 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
         if tick == 0 {
             app.prepare_initial_frame();
         } else {
-            app.run_ticks(tick);
+            crate::diagnostic::run_replay(&mut app, script.clone(), tick);
         }
         let _textures = crate::upload_headless_assets(&app, &mut renderer)?;
         let viewport = Some(crate::fit_viewport(
@@ -249,7 +263,7 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
         let row = (idx as u32) / cols;
         let dst_x = col * cell_w;
         let dst_y = row * full_cell_h;
-        blit_cell(&mut sheet, sheet_w, &rgba, cell_w, cell_h, dst_x, dst_y);
+        font::blit_cell(&mut sheet, sheet_w, &rgba, cell_w, cell_h, dst_x, dst_y);
         let short_hash: String = state_hash.chars().take(6).collect();
         let marker = if changed { "*" } else { " " };
         let label = format!("t{tick} {short_hash}{marker}");
@@ -300,14 +314,4 @@ pub(crate) fn run(opts: FilmstripOptions<'_>) -> Result<u8, CliError> {
         );
     }
     Ok(0)
-}
-
-fn blit_cell(dst: &mut [u8], dst_w: u32, src: &[u8], w: u32, h: u32, ox: u32, oy: u32) {
-    let row_bytes = (w as usize) * 4;
-    for y in 0..h {
-        let src_start = (y as usize) * row_bytes;
-        let dst_start = (((oy + y) * dst_w + ox) as usize) * 4;
-        dst[dst_start..dst_start + row_bytes]
-            .copy_from_slice(&src[src_start..src_start + row_bytes]);
-    }
 }

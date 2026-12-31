@@ -9,7 +9,15 @@ use mp_schema::{
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-pub(super) fn restore_snapshot(app: &mut GameApp, snap: &Value) -> Result<(), String> {
+/// Entity and component counts reported after restoring a `--from` snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct RestoreCounts {
+    pub(super) restored_entities: usize,
+    pub(super) skipped_entities: usize,
+    pub(super) skipped_components: usize,
+}
+
+pub(super) fn restore_snapshot(app: &mut GameApp, snap: &Value) -> Result<RestoreCounts, String> {
     let Some(obj) = snap.as_object() else {
         return Err("snapshot must be a JSON object".to_owned());
     };
@@ -24,15 +32,19 @@ pub(super) fn restore_snapshot(app: &mut GameApp, snap: &Value) -> Result<(), St
     let Some(entities) = obj.get("entities").and_then(Value::as_array) else {
         return Err("snapshot missing `entities` array".to_owned());
     };
+    let mut counts = RestoreCounts::default();
     for ent in entities {
         let Some(id) = ent.get("id").and_then(Value::as_u64) else {
+            counts.skipped_entities += 1;
             continue;
         };
         let stable_id = StableId::new(id);
         let entity_exists = app.entity(stable_id).is_some();
         if !entity_exists && app.spawn_with_id(stable_id).is_none() {
+            counts.skipped_entities += 1;
             continue;
         }
+        counts.restored_entities += 1;
         if let Some(name) = ent.get("name").and_then(Value::as_str) {
             app.set_name(stable_id, Some(name.to_owned()));
         }
@@ -50,11 +62,11 @@ pub(super) fn restore_snapshot(app: &mut GameApp, snap: &Value) -> Result<(), St
                 "Camera2D" => insert_comp::<Camera2D>(app, stable_id, val)?,
                 "ScreenSpace" => insert_comp::<ScreenSpace>(app, stable_id, val)?,
                 "Material2d" => insert_comp::<Material2d>(app, stable_id, val)?,
-                _ => {}
+                _ => counts.skipped_components += 1,
             }
         }
     }
-    Ok(())
+    Ok(counts)
 }
 
 fn insert_comp<T: DeserializeOwned + Send + Sync + 'static>(
@@ -174,7 +186,10 @@ mod tests {
                 }
             ]
         });
-        restore_snapshot(&mut app, &snap).unwrap();
+        let counts = restore_snapshot(&mut app, &snap).unwrap();
+        assert_eq!(counts.restored_entities, 2);
+        assert_eq!(counts.skipped_entities, 0);
+        assert_eq!(counts.skipped_components, 0);
         assert_eq!(app.tick(), 12);
         let p = app.world().get::<&Transform>(StableId::new(1)).unwrap();
         assert_eq!((p.x, p.y, p.scale_x, p.scale_y), (33.5, 44.25, 1.0, 1.0));

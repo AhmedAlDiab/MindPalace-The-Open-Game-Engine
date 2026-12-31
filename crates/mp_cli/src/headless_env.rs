@@ -47,11 +47,16 @@ impl HeadlessRunDir {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn apply_linux_xdg_runtime_dir(run_dir: &Path, cmd: &mut Command) {
     use std::os::unix::fs::PermissionsExt;
-    let needs_fallback = std::env::var_os("XDG_RUNTIME_DIR")
-        .is_none_or(|dir| dir.is_empty() || !Path::new(&dir).is_dir());
+    let needs_fallback = std::env::var_os("XDG_RUNTIME_DIR").is_none_or(|dir| {
+        if dir.is_empty() {
+            return true;
+        }
+        let path = Path::new(&dir);
+        !path.is_dir() || std::fs::metadata(path).map_or(true, |meta| meta.permissions().readonly())
+    });
     if needs_fallback {
         let xdg = run_dir.join("xdg-runtime");
         if std::fs::create_dir_all(&xdg).is_ok() {
@@ -61,7 +66,7 @@ fn apply_linux_xdg_runtime_dir(run_dir: &Path, cmd: &mut Command) {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 fn apply_linux_xdg_runtime_dir(_run_dir: &Path, _cmd: &mut Command) {}
 
 impl Drop for HeadlessRunDir {
@@ -99,4 +104,30 @@ pub(crate) fn write_atomic(dest: &Path, bytes: &[u8]) -> Result<(), CliError> {
         let _ = std::fs::remove_file(&staging);
         CliError::asset(format!("could not finalize {}: {e}", dest.display()))
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xdg_fallback_respects_existing_valid_dir_and_creates_when_needed() {
+        let run_dir = HeadlessRunDir::create().expect("run dir");
+        let mut cmd = Command::new("true");
+        apply_linux_xdg_runtime_dir(run_dir.path(), &mut cmd);
+        let needs_fallback = std::env::var_os("XDG_RUNTIME_DIR").is_none_or(|dir| {
+            dir.is_empty()
+                || !Path::new(&dir).is_dir()
+                || std::fs::metadata(&dir).map_or(true, |m| m.permissions().readonly())
+        });
+        let configured = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "XDG_RUNTIME_DIR")
+            .and_then(|(_, v)| v.map(PathBuf::from));
+        if needs_fallback {
+            assert_eq!(configured, Some(run_dir.path().join("xdg-runtime")));
+        } else {
+            assert_eq!(configured, None);
+        }
+    }
 }
