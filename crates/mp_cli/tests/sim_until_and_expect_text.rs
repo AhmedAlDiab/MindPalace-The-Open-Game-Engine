@@ -171,5 +171,55 @@ fn snap_expect_text_passes_and_diverges_with_exit_3() {
     assert_eq!(fv["target"], "play_btn");
     assert_eq!(fv["expected"], "RETRY");
     assert_eq!(fv["actual"], "START");
+
+    std::fs::write(
+        dir.join("mindpalace.toml"),
+        "[project]\nname = \"live-text\"\nmain_scene = \"scene.json\"\n[features]\nscripting = true\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("scripts/main.luau"),
+        "--!strict\nreturn { on_tick = function()\n    mp.ui_text(\"play_btn\", \"UPDATED\")\nend }\n",
+    )
+    .unwrap();
+    let replay = dir.join("input.json");
+    std::fs::write(&replay, r#"{"events":[]}"#).unwrap();
+    for (expected, code) in [("UPDATED", 0), ("START", 3)] {
+        std::fs::remove_file(&out_png).unwrap();
+        let assertion = format!("play_btn={expected}");
+        let output = Command::new(mp())
+            .current_dir(&dir)
+            .args([
+                "snap",
+                "--scene",
+                scene.to_str().unwrap(),
+                "--out",
+                out_png.to_str().unwrap(),
+                "--run-init",
+                "--input",
+                replay.to_str().unwrap(),
+                "--tick",
+                "1",
+                "--expect-text",
+                &assertion,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{value}");
+        assert_eq!(value["tick"], 1);
+        if code == 0 {
+            assert_eq!(value["text_assertions_passed"], 1);
+        } else {
+            assert_eq!(value["exit_code"], 3);
+            assert_eq!(value["target"], "play_btn");
+            assert_eq!(value["expected"], "START");
+            assert_eq!(value["actual"], "UPDATED");
+        }
+        let png = mp_tools::png_ops::read_png(&out_png).unwrap();
+        assert_eq!((png.width, png.height), (160, 120));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

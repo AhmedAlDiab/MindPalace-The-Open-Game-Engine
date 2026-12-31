@@ -41,7 +41,7 @@ fn app_with_text() -> GameApp {
 
 #[test]
 fn parses_and_evaluates_matching_and_mismatching_text() {
-    let app = app_with_text();
+    let mut app = app_with_text();
     let ok = vec![TextAssertion::parse("banner=READY").unwrap()];
     assert_eq!(evaluate_all(&app, None, &ok), Ok(1));
 
@@ -53,6 +53,16 @@ fn parses_and_evaluates_matching_and_mismatching_text() {
 
     let missing = vec![TextAssertion::parse("nope=x").unwrap()];
     assert_eq!(evaluate_all(&app, None, &missing).unwrap_err().actual, None);
+
+    assert!(app.set_text(mp_core::StableId(1), "UPDATED"));
+    let live = vec![
+        TextAssertion::parse("banner=UPDATED").unwrap(),
+        TextAssertion::parse("1=UPDATED").unwrap(),
+    ];
+    assert_eq!(evaluate_all(&app, None, &live), Ok(2));
+    let stale = evaluate_all(&app, None, &ok).unwrap_err();
+    assert_eq!(stale.actual.as_deref(), Some("UPDATED"));
+    assert_eq!(stale.expected, "READY");
 }
 
 #[test]

@@ -233,6 +233,8 @@ mod tests {
         .unwrap();
         run_perception::<Empty>(&args).unwrap();
         assert!(out.is_file());
+        let png = mp_tools::png_ops::read_png(&out).unwrap();
+        assert_eq!((png.width, png.height), (16, 16));
         let mut payload = json!({});
         apply_crop_stats(&mut payload, &[0, 0, 0, 255], [0, 0, 0, 255]);
         assert_eq!(payload["non_background_pixels"], 0);

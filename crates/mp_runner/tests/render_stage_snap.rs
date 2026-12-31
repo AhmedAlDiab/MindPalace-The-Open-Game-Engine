@@ -132,6 +132,73 @@ impl<const FAIL_DEPTH: bool> GamePlugin for NonClearingStagePlugin<FAIL_DEPTH> {
     }
 }
 
+#[derive(Default)]
+struct TestPlugin;
+
+impl GamePlugin for TestPlugin {
+    fn register(&self, app: &mut GameApp) {
+        mp_runtime::DeclarativePlugin.register(app);
+        app.add_fixed_system(mp_runtime::FixedStage::Update, |app| {
+            assert!(app.ui_set_label("play_btn", "UPDATED"));
+        });
+    }
+}
+
+#[test]
+fn snap_expect_text_uses_live_hud_with_and_without_replay_or_ui_rendering() {
+    let dir = temp_dir("live_text");
+    let scene = dir.join("scene.scene.json");
+    let replay = dir.join("input.json");
+    let mut document: serde_json::Value = serde_json::from_str(minimal_scene_json()).unwrap();
+    document["ui"] = serde_json::json!({"root":{"type":"stack","children":[
+        {"type":"button","name":"play_btn","label":"START","width":64,"height":16}
+    ]}});
+    fs::write(&scene, serde_json::to_vec(&document).unwrap()).unwrap();
+    fs::write(&replay, r#"{"events":[]}"#).unwrap();
+    for scripted in [false, true] {
+        for hide_ui in [false, true] {
+            let mut evidence = None;
+            for (expected, code) in [("UPDATED", 0), ("START", 3)] {
+                let out = dir.join(format!("{scripted}-{hide_ui}-{expected}.png"));
+                let assertion = format!("play_btn={expected}");
+                let mut args = vec![
+                    "snap".to_owned(),
+                    "--scene".to_owned(),
+                    scene.display().to_string(),
+                    "--out".to_owned(),
+                    out.display().to_string(),
+                    "--tick".to_owned(),
+                    "1".to_owned(),
+                    "--expect-text".to_owned(),
+                    assertion.clone(),
+                    "--expect-text".to_owned(),
+                    assertion,
+                    "--json".to_owned(),
+                ];
+                if scripted {
+                    args.extend(["--input".to_owned(), replay.display().to_string()]);
+                }
+                if hide_ui {
+                    args.push("--hide-ui".to_owned());
+                }
+                assert_eq!(
+                    run_with_args::<TestPlugin>(&args),
+                    std::process::ExitCode::from(code)
+                );
+                let png = mp_tools::png_ops::read_png(&out).unwrap();
+                assert_eq!((png.width, png.height), (64, 64));
+                let center = ((32 * png.width + 32) * 4) as usize;
+                assert!(png.rgba[center] > 200, "nonblank gameplay must survive");
+                if let Some(previous) = &evidence {
+                    assert_eq!(&png.rgba, previous, "assertions must preserve PNG evidence");
+                }
+                evidence = Some(png.rgba);
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn depth_failure_stops_snap_and_shots_before_png() {
     let dir = temp_dir("depth");

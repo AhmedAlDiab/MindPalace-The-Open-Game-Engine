@@ -88,6 +88,27 @@ fn snap_crop_writes_exact_dimensions_for_rect_and_widget() {
         let png = mp_tools::png_ops::read_png(dir.join("snap.png")).unwrap();
         assert_eq!((png.width, png.height), (width, height), "{crop}");
     }
+    std::fs::remove_file(dir.join("snap.png")).unwrap();
+    for (crop, filename, width, height) in [
+        ("10,20,50,30", "rect.png", 50, 30),
+        ("play_btn", "widget.png", 80, 40),
+    ] {
+        let out = run_in(
+            &dir,
+            &[
+                "snap", "--scene", scene, "--crop", crop, "--out", filename, "--json",
+            ],
+        );
+        let json = stdout_json(&out);
+        assert_eq!(out.status.code(), Some(0), "{crop}: {json}");
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["out"], filename);
+        assert_eq!(json["width"], width);
+        assert_eq!(json["height"], height);
+        let png = mp_tools::png_ops::read_png(dir.join(filename)).unwrap();
+        assert_eq!((png.width, png.height), (width, height), "{crop}");
+        assert!(!dir.join("snap.png").exists());
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -473,6 +473,7 @@ impl WidgetSet {
     }
 
     /// Route one touch sample. `rect` is the widget's laid-out rectangle.
+    /// The slot's live disabled flag gates input; disabled touches remain consumed.
     pub fn touch(
         &mut self,
         widget: u16,
@@ -493,10 +494,7 @@ impl WidgetSet {
                 true
             }
             (WidgetKind::Button, TouchPhase::Up) => {
-                let clicked = slot.button.pressed
-                    && rect.contains(point)
-                    && !slot.button.disabled
-                    && !slot.disabled;
+                let clicked = slot.button.pressed && rect.contains(point) && !slot.disabled;
                 slot.button.pressed = false;
                 if clicked {
                     sink.push(WidgetEvent::Click { widget });

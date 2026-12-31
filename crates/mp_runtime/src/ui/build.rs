@@ -83,6 +83,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                 && let Some(slot) = widgets.slot_mut(widget)
             {
                 slot.button.disabled = button.disabled;
+                slot.disabled = button.disabled;
                 slot.label = label;
                 if let Some(sprite) = &button.icon {
                     slot.image.sprite.set(sprite);

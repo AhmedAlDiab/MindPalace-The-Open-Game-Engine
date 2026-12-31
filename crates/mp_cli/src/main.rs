@@ -706,7 +706,7 @@ enum Command {
         #[arg(long, conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "crop", "out", "width", "height", "gif", "debug_overlay"])]
         dom: bool,
         /// Crop the rendered frame to `<widget>` or `x,y,w,h`.
-        #[arg(long, value_name = "SPEC", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "out", "width", "height", "gif", "debug_overlay"])]
+        #[arg(long, value_name = "SPEC", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "width", "height", "gif", "debug_overlay"])]
         crop: Option<String>,
         /// Compare two PNG files and report pixel delta, dirty bbox, and optional affected entities.
         #[arg(long, num_args = 2, value_names = ["A", "B"], conflicts_with_all = ["shots", "matrix", "queries", "ascii", "dom", "crop", "out", "width", "height", "gif", "debug_overlay"])]
@@ -4247,11 +4247,14 @@ fn cmd_snap(
     }
     .map_err(|error| CliError::validation(error.to_string()))?;
     app.set_utc_date_override(Some(date));
-    if tick == 0 && script.is_none() {
+    let ui = if tick == 0 && script.is_none() {
         app.prepare_initial_frame();
+        let mut ui = None;
+        app.present_headless_ui(&mut ui);
+        ui
     } else {
-        diagnostic::run_replay(&mut app, script, tick);
-    }
+        mp_runtime::replay::run_replay_with_ui(&mut app, script, tick)
+    };
 
     let mut renderer = HeadlessRenderer::new(width, height)
         .map_err(|error| CliError::toolchain(error.to_string()))?;
@@ -4273,8 +4276,6 @@ fn cmd_snap(
     // Styled UI passes on top of the entity frame (text-first diagnostics
     // land in --json below; the PNG shows the same layered result).
     let mut ui_diag = None;
-    let mut ui = None;
-    app.present_headless_ui(&mut ui);
     if let Some(tree) = ui.as_ref() {
         let (theme, font) = mp_runtime::ui::ui_style_for(&app);
         let mut diagnostics = mp_runtime::ui::ui_diagnostics_for(

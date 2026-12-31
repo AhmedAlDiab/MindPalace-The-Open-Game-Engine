@@ -2,7 +2,10 @@
 
 use mp_platform::SafeAreaInsets;
 use mp_render_2d::QuadBatch;
-use mp_runtime::ui::{UiTheme, UiTree, WidgetEvent, WidgetSlot, emit_top, prepare_ui, ui_tree_for};
+use mp_runtime::ui::{
+    UiPass, UiTheme, UiTree, WidgetEvent, WidgetSlot, emit_top, emit_ui_pass, prepare_ui,
+    ui_diagnostics_for, ui_tree_for,
+};
 use mp_runtime::{GameApp, TouchEvent, TouchPhase};
 use serde_json::{Value, json};
 
@@ -46,6 +49,37 @@ fn named_writes_resolve_by_kind_and_preserve_authored_disabled() {
         {"type":"badge","name":"tag","label":"old"},
         {"type":"image","name":"icon","sprite":"star"}
     ]));
+    let mut ui = None;
+    app.present_headless_ui(&mut ui);
+    let check_disabled = |tree: &UiTree, disabled| {
+        let theme = UiTheme::DARK;
+        let diag = ui_diagnostics_for(tree, &theme, None, [200., 400.]);
+        assert_eq!(diag.widgets[0].disabled, disabled);
+        let mut batch = QuadBatch::with_capacity(32);
+        emit_ui_pass(
+            tree,
+            &theme,
+            None,
+            [200., 400.],
+            SafeAreaInsets::ZERO,
+            UiPass::Base,
+            &mut batch,
+        );
+        let fill = if disabled {
+            theme.surface_disabled
+        } else {
+            theme.surface
+        };
+        assert_eq!(batch.instances()[0].color_rgba, theme.lin(fill));
+    };
+    let tree = ui.as_mut().unwrap();
+    assert!(slot(tree, "lock").button.disabled);
+    check_disabled(tree, true);
+    for phase in [TouchPhase::Down, TouchPhase::Up] {
+        assert!(tree.apply_touch(touch(phase), app.ui_events_mut()));
+    }
+    assert!(!slot(tree, "lock").button.pressed);
+    assert!(app.ui_events().is_empty());
     for name in ["lock", "title", "sound", "tag"] {
         assert!(app.ui_set_label(name, "new"));
     }
@@ -63,7 +97,6 @@ fn named_writes_resolve_by_kind_and_preserve_authored_disabled() {
     assert!(app.ui_set_label("icon", "ignored"));
     assert!(app.ui_set_toggle("missing", true));
     assert_eq!(app.ui_mutations().len(), 14);
-    let mut ui = None;
     assert_eq!(app.present_ui(&mut ui), 11);
     assert!(app.ui_mutations().is_empty());
     let tree = ui.as_mut().unwrap();
@@ -83,9 +116,21 @@ fn named_writes_resolve_by_kind_and_preserve_authored_disabled() {
     }
     tree.update([200., 400.], SafeAreaInsets::ZERO);
     assert!(slot(tree, "lock").button.disabled);
+    check_disabled(tree, false);
     for phase in [TouchPhase::Down, TouchPhase::Up] {
         assert!(tree.apply_touch(touch(phase), app.ui_events_mut()));
     }
+    assert!(!slot(tree, "lock").button.pressed);
+    assert_eq!(app.ui_events(), &[WidgetEvent::Click { widget: 0 }]);
+    app.ui_events_mut().clear();
+    assert!(app.ui_set_disabled("lock", true));
+    app.present_headless_ui(&mut ui);
+    let tree = ui.as_mut().unwrap();
+    check_disabled(tree, true);
+    for phase in [TouchPhase::Down, TouchPhase::Up] {
+        assert!(tree.apply_touch(touch(phase), app.ui_events_mut()));
+    }
+    assert!(!slot(tree, "lock").button.pressed);
     assert!(app.ui_events().is_empty());
 }
 

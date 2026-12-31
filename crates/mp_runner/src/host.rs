@@ -872,7 +872,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
     let plugin = G::default();
     let mut app = load_app_with_plugin(scene_path.clone(), scene, seed, &plugin)?;
     app.set_utc_date_override(Some(date));
-    let replay_ui = if let Some(script) = script {
+    let mut replay_ui = if let Some(script) = script {
         Some(mp_runtime::replay::run_replay_with_ui(
             &mut app,
             Some(script),
@@ -886,6 +886,31 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
         None
     };
     app.emit_runtime_hook_logs_to(|msg| eprintln!("[mp_script] {msg}"));
+    let expect_text: Vec<&str> = args
+        .values
+        .iter()
+        .filter(|(k, _)| k == "--expect-text")
+        .map(|(_, v)| v.as_str())
+        .collect();
+    // Retain an owned verdict before the renderer takes the live HUD, but
+    // report it only after frame, blank and state checks keep their priority.
+    let text_assertion_result: Option<Result<usize, (RunnerError, serde_json::Value)>> =
+        if expect_text.is_empty() {
+            None
+        } else {
+            let live_ui = replay_ui.get_or_insert_with(|| {
+                let mut ui = None;
+                app.present_headless_ui(&mut ui);
+                ui
+            });
+            Some(checks::check_expect_text(
+                &app,
+                live_ui.as_ref(),
+                &scene_path.display().to_string(),
+                out,
+                &expect_text,
+            ))
+        };
     let layer_mode = if args.flag("--hide-ui") {
         render::LayerMode::GameplayOnly
     } else if args.flag("--hide-gameplay") {
@@ -998,22 +1023,8 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             return Err(RunnerError::divergence(message).reported_if(args.flag("--json")));
         }
     }
-    let expect_text: Vec<&str> = args
-        .values
-        .iter()
-        .filter(|(k, _)| k == "--expect-text")
-        .map(|(_, v)| v.as_str())
-        .collect();
-    let text_assertions_passed = if !expect_text.is_empty() {
-        let mut expect_ui = None;
-        app.present_headless_ui(&mut expect_ui);
-        match checks::check_expect_text(
-            &app,
-            expect_ui.as_ref(),
-            &scene_path.display().to_string(),
-            out,
-            &expect_text,
-        ) {
+    let text_assertions_passed = if let Some(result) = text_assertion_result {
+        match result {
             Ok(n) => Some(n),
             Err((err, payload)) => {
                 if args.flag("--json") {

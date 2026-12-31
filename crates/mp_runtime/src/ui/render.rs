@@ -367,7 +367,7 @@ fn emit_node(
     };
     match slot.kind {
         WidgetKind::Button => {
-            let disabled = slot.disabled || slot.button.disabled;
+            let disabled = slot.disabled;
             let fill = if disabled {
                 theme.surface_disabled
             } else if slot.button.pressed {

@@ -197,7 +197,7 @@ impl Default for ImageState {
 pub struct ButtonState {
     /// Whether pressed is enabled.
     pub pressed: bool,
-    /// Whether disabled is enabled.
+    /// Authored disabled metadata; the widget slot's `disabled` is the live interaction gate.
     pub disabled: bool,
     /// Icon side length in canvas pixels (`0.0` auto-fits to button height).
     pub icon_size: f32,
