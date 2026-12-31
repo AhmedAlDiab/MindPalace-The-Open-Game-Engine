@@ -193,6 +193,9 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
         "--expect-state",
         options.expect_state.as_deref().map(path_arg),
     );
+    if options.no_audio {
+        sim_args.push("--no-audio".to_owned());
+    }
     sim_args.push("--timings".to_owned());
     sim_args.push(path_arg(&options.path));
     let sim = run_cli_stage("sim", &sim_args)?;
@@ -238,6 +241,9 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
             snap_seed.map(|seed| seed.to_string()),
         );
         push_option(&mut snap_args, "--date", snap_date.clone());
+        if options.no_audio {
+            snap_args.push("--no-audio".to_owned());
+        }
         let snap = run_cli_stage("snap", &snap_args);
         let _ = std::fs::remove_file(&output_path);
         let snap = snap?;
@@ -276,6 +282,9 @@ pub(crate) fn run(options: Options) -> Result<u8, CliError> {
                 snap_seed.map(|seed| seed.to_string()),
             );
             push_option(&mut matrix_args, "--date", snap_date);
+            if options.no_audio {
+                matrix_args.push("--no-audio".to_owned());
+            }
             let matrix = run_cli_stage("matrix", &matrix_args)?;
             let violations = matrix.value["violation_count"].as_u64().unwrap_or(0);
             let matrix_ok = matrix.code == 0 && matrix.value["ok"] == true && violations == 0;

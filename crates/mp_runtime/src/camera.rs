@@ -6,7 +6,13 @@ mod framing;
 pub use mp_schema::{MAX_REASONABLE_ZOOM, MIN_ZOOM};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-/// Camera bounds.
+/// World-space view-rectangle bounds that the camera's visible viewport is
+/// clamped inside.
+///
+/// The camera's center position is clamped to
+/// `[min_x + half_view_w ..= max_x - half_view_w]` and
+/// `[min_y + half_view_h ..= max_y - half_view_h]` (or centered when the world
+/// is smaller than the viewport).
 pub struct CameraBounds {
     /// Minimum X.
     pub min_x: f32,
@@ -16,6 +22,38 @@ pub struct CameraBounds {
     pub min_y: f32,
     /// Maximum Y.
     pub max_y: f32,
+}
+
+impl CameraBounds {
+    /// Create view-rectangle bounds spanning `[0..=width, 0..=height]`.
+    pub fn from_world_size(width: f32, height: f32) -> Self {
+        Self {
+            min_x: 0.0,
+            max_x: width.max(0.0),
+            min_y: 0.0,
+            max_y: height.max(0.0),
+        }
+    }
+
+    /// Convert allowed camera-center coordinates into view-rectangle bounds
+    /// for a viewport of size `(view_w, view_h)`.
+    pub fn from_center_range(
+        min_x: f32,
+        min_y: f32,
+        max_x: f32,
+        max_y: f32,
+        view_w: f32,
+        view_h: f32,
+    ) -> Self {
+        let hw = view_w.max(0.0) * 0.5;
+        let hh = view_h.max(0.0) * 0.5;
+        Self {
+            min_x: min_x - hw,
+            max_x: max_x + hw,
+            min_y: min_y - hh,
+            max_y: max_y + hh,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

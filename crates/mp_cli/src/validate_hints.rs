@@ -560,11 +560,19 @@ pub(crate) fn append_ui_font_warning(
             .map(|rel| root.join(rel).is_file())
             .unwrap_or(false)
     };
-    let explicit_font_ok = scene
-        .root_entities
-        .iter()
-        .filter_map(|e| e.components.text_msdf.as_ref())
-        .any(|t| font_exists(&t.font));
+    let theme_font_ok = scene
+        .ui
+        .as_ref()
+        .and_then(|ui| ui.theme.as_ref())
+        .and_then(|theme| theme.font.as_deref())
+        .filter(|name| !name.is_empty())
+        .is_some_and(font_exists);
+    let explicit_font_ok = theme_font_ok
+        || scene
+            .root_entities
+            .iter()
+            .filter_map(|e| e.components.text_msdf.as_ref())
+            .any(|t| font_exists(&t.font));
     let dir_has_msdf = [root.join("assets/fonts"), scene_dir.join("fonts")]
         .into_iter()
         .any(|dir| {

@@ -89,4 +89,13 @@ fn omitted_size_defaults_to_none_for_scene_canvas_and_partial_fails() {
         "shots": [{ "name": "bad", "width": 640 }]
     }"#;
     assert!(parse_shots_spec(partial, root).is_err());
+
+    let dot_scene = r#"{
+        "out_dir": "store/shots",
+        "scene": ".",
+        "shots": [{ "name": "dot" }]
+    }"#;
+    let resolved = parse_shots_spec(dot_scene, root).unwrap();
+    assert_eq!(resolved[0].scene, root.join("."));
+    assert_eq!((resolved[0].width, resolved[0].height), (None, None));
 }

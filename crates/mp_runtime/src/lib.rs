@@ -208,6 +208,11 @@ pub trait GamePlugin: Send + Sync + 'static {
     /// Register.
     fn register(&self, app: &mut GameApp);
 
+    /// Called once during [`GameApp::build`] immediately after scene entities
+    /// have loaded (before tick 1). Use this hook to inspect or mutate authored
+    /// scene entities such as `Tilemap` rows during startup.
+    fn on_scene_loaded(&self, _app: &mut GameApp) {}
+
     /// Optional procedural/predecoded clips created during host setup. The
     /// default keeps declarative projects and headless simulation silent.
     fn audio_bank(&self) -> Option<Arc<ClipBank>> {
@@ -1117,6 +1122,9 @@ impl GameApp {
             plugin.register(&mut app);
         }
         app.load_entities()?;
+        if let Some(plugin) = plugin {
+            plugin.on_scene_loaded(&mut app);
+        }
         app.load_initial_assets_preserving_preloaded()?;
         Ok(app)
     }
@@ -3334,9 +3342,18 @@ fn load_asset_metadata(
             atlas_refs.insert(atlas.clone());
         }
     }
-    // A UI `Image` may be the only consumer of an atlas, so load those too.
+    // A UI `Image` may be the only consumer of an atlas, and `ui.theme.font`
+    // may be the only font reference in a UI-only scene.
     if let Some(ui) = &scene.ui {
         collect_ui_atlas_refs(&ui.root, &mut atlas_refs);
+        if let Some(font) = ui
+            .theme
+            .as_ref()
+            .and_then(|theme| theme.font.as_deref())
+            .filter(|name| !name.is_empty())
+        {
+            font_refs.insert(font.to_owned());
+        }
     }
 
     // Frozen quads still need their original metadata and slots. Only reload

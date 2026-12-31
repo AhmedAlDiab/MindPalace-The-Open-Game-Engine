@@ -90,38 +90,65 @@ pub fn apply_layout_options(root: &Path, layout: LayoutOptions) -> Result<(), Cl
             let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|err| {
                 CliError::validation(format!("invalid {}: {err}", scene_path.display()))
             })?;
-            let old_center = value.get("canvas").and_then(|c| {
-                Some((
-                    c.get("width")?.as_f64()? * 0.5,
-                    c.get("height")?.as_f64()? * 0.5,
-                ))
-            });
+            let old_size = value
+                .get("canvas")
+                .and_then(|c| Some((c.get("width")?.as_f64()?, c.get("height")?.as_f64()?)));
             if let Some(canvas) = value.get_mut("canvas").and_then(|v| v.as_object_mut()) {
                 canvas.insert("width".into(), serde_json::json!(width));
                 canvas.insert("height".into(), serde_json::json!(height));
             }
-            if let Some((old_cx, old_cy)) = old_center
+            if let Some((old_w, old_h)) = old_size
+                && old_w > 0.0
+                && old_h > 0.0
                 && let Some(entities) = value
                     .get_mut("root_entities")
                     .and_then(|v| v.as_array_mut())
             {
+                let (new_w, new_h) = (f64::from(width), f64::from(height));
+                let (sx, sy) = (new_w / old_w, new_h / old_h);
+                let s_min = sx.min(sy);
                 for ent in entities {
-                    if let Some(cam) = ent
-                        .get_mut("components")
-                        .and_then(|c| c.get_mut("Camera2D"))
-                        .and_then(|c| c.as_object_mut())
-                    {
-                        let matches_x = cam
-                            .get("x")
-                            .and_then(|v| v.as_f64())
-                            .is_some_and(|x| (x - old_cx).abs() < 0.01);
-                        let matches_y = cam
-                            .get("y")
-                            .and_then(|v| v.as_f64())
-                            .is_some_and(|y| (y - old_cy).abs() < 0.01);
-                        if matches_x && matches_y {
-                            cam.insert("x".into(), serde_json::json!(f64::from(width) * 0.5));
-                            cam.insert("y".into(), serde_json::json!(f64::from(height) * 0.5));
+                    let Some(comps) = ent.get_mut("components").and_then(|c| c.as_object_mut())
+                    else {
+                        continue;
+                    };
+                    let has_camera = comps.contains_key("Camera2D");
+                    if let Some(cam) = comps.get_mut("Camera2D").and_then(|c| c.as_object_mut()) {
+                        cam.insert("x".into(), serde_json::json!(new_w * 0.5));
+                        cam.insert("y".into(), serde_json::json!(new_h * 0.5));
+                    }
+                    if let Some(tr) = comps.get_mut("Transform").and_then(|c| c.as_object_mut()) {
+                        if has_camera {
+                            tr.insert("x".into(), serde_json::json!(new_w * 0.5));
+                            tr.insert("y".into(), serde_json::json!(new_h * 0.5));
+                        } else {
+                            if let Some(x) = tr.get("x").and_then(|v| v.as_f64()) {
+                                tr.insert(
+                                    "x".into(),
+                                    serde_json::json!((x * sx).clamp(0.0, new_w)),
+                                );
+                            }
+                            if let Some(y) = tr.get("y").and_then(|v| v.as_f64()) {
+                                tr.insert(
+                                    "y".into(),
+                                    serde_json::json!((y * sy).clamp(0.0, new_h)),
+                                );
+                            }
+                        }
+                    }
+                    if let Some(shape) = comps.get_mut("ShapeSdf").and_then(|c| c.as_object_mut()) {
+                        if let Some(size) = shape.get_mut("size").and_then(|s| s.as_array_mut())
+                            && size.len() == 2
+                        {
+                            if let Some(sw) = size[0].as_f64() {
+                                size[0] = serde_json::json!(sw * sx);
+                            }
+                            if let Some(sh) = size[1].as_f64() {
+                                size[1] = serde_json::json!(sh * sy);
+                            }
+                        }
+                        if let Some(r) = shape.get("corner_radius").and_then(|v| v.as_f64()) {
+                            shape.insert("corner_radius".into(), serde_json::json!(r * s_min));
                         }
                     }
                 }

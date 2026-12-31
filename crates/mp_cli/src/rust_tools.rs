@@ -323,14 +323,30 @@ fn cargo_stage(success: bool, stdout: &str, stderr: &str) -> CargoStage {
     }
     let compiler_errors = diagnostics.iter().any(|d| d["level"] == "error");
     if !success && diagnostics.is_empty() {
-        for line in stderr
+        let non_progress: Vec<&str> = stderr
             .lines()
             .chain(stdout.lines())
-            .filter(|line| !line.trim().is_empty())
-            .take(8)
-        {
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !is_cargo_progress_line(line))
+            .collect();
+        let prioritized: Vec<&str> = non_progress
+            .iter()
+            .copied()
+            .filter(|line| {
+                line.starts_with("error:")
+                    || line.starts_with("error[E")
+                    || line.contains("pkg-config")
+                    || line.contains("failed to run custom build command")
+            })
+            .collect();
+        let selected = if prioritized.is_empty() {
+            non_progress
+        } else {
+            prioritized
+        };
+        for line in selected.into_iter().take(8) {
             diagnostics.push(json!({
-                "level":"error", "message":line.trim()
+                "level": "error", "message": line
             }));
         }
     }
@@ -348,6 +364,20 @@ fn cargo_stage(success: bool, stdout: &str, stderr: &str) -> CargoStage {
         counts,
         diagnostics,
     }
+}
+
+pub(crate) fn is_cargo_progress_line(line: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "Downloading ",
+        "Downloaded ",
+        "Compiling ",
+        "Checking ",
+        "Finished ",
+        "Updating ",
+        "Locking ",
+        "Fresh ",
+    ];
+    PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 
 fn pre_test_stderr(stderr: &str) -> &str {

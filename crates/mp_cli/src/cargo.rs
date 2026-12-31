@@ -111,15 +111,65 @@ fn find_prebuilt_bin(
         Some(p) => vec![p],
         None => vec!["debug", "release"],
     };
+    let mut names = vec![package.to_owned()];
+    if let Some(bin_name) = resolve_bin_name(root, package)
+        && bin_name != package
+    {
+        names.insert(0, bin_name);
+    }
     for profile in profiles {
-        let candidate = target_dir
-            .join(profile)
-            .join(format!("{package}{exe_suffix}"));
-        if candidate.is_file() {
-            return Some(candidate);
+        for name in &names {
+            let candidate = target_dir.join(profile).join(format!("{name}{exe_suffix}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
     None
+}
+
+fn resolve_bin_name(root: &Path, package: &str) -> Option<String> {
+    let root_manifest =
+        crate::cargo_manifest::CargoManifest::read(&root.join("Cargo.toml")).ok()?;
+    if root_manifest.runner_package() == Some(package) {
+        return root_manifest.runner_bin_name().map(str::to_owned);
+    }
+    for member in root_manifest.workspace?.members {
+        let member_path = root.join(member).join("Cargo.toml");
+        if let Ok(member_manifest) = crate::cargo_manifest::CargoManifest::read(&member_path)
+            && member_manifest.runner_package() == Some(package)
+        {
+            return member_manifest.runner_bin_name().map(str::to_owned);
+        }
+    }
+    None
+}
+
+/// Build the `cargo run` argument list for forwarding a command to a compiled game binary.
+pub(crate) fn build_cargo_run_args(
+    package: &str,
+    command: &str,
+    args: &[String],
+    profile: Option<&str>,
+    no_default_features: bool,
+) -> Vec<String> {
+    let mut out = vec![
+        "run".to_owned(),
+        "--quiet".to_owned(),
+        "--package".to_owned(),
+        package.to_owned(),
+    ];
+    if no_default_features {
+        out.push("--no-default-features".to_owned());
+    }
+    if let Some(profile) = profile {
+        out.push("--profile".to_owned());
+        out.push(profile.to_owned());
+    }
+    out.push("--".to_owned());
+    out.push(command.to_owned());
+    out.extend(args.iter().cloned());
+    out
 }
 
 /// Run `cargo run --quiet --package <package> -- <command> <args>` in `root`.
@@ -136,7 +186,7 @@ pub fn run(
     run_with_profile(root, package, command, args, json, None)
 }
 
-/// Run `cargo run --quiet --package <package> [--profile <name>] -- <command> <args>` in `root`.
+/// Run `cargo run --quiet --package <package> [--no-default-features] [--profile <name>] -- <command> <args>` in `root`.
 pub fn run_with_profile(
     root: &Path,
     package: &str,
@@ -145,18 +195,23 @@ pub fn run_with_profile(
     json: bool,
     profile: Option<&str>,
 ) -> Result<u8, CliError> {
+    run_with_options(root, package, command, args, json, profile, false)
+}
+
+/// Run `cargo run` with explicit profile and `--no-default-features` forwarding.
+pub fn run_with_options(
+    root: &Path,
+    package: &str,
+    command: &str,
+    args: &[String],
+    json: bool,
+    profile: Option<&str>,
+    no_default_features: bool,
+) -> Result<u8, CliError> {
     let program = "cargo";
     let mut cargo = CargoCommand::new(program);
-    cargo
-        .current_dir(root)
-        .arg("run")
-        .arg("--quiet")
-        .arg("--package")
-        .arg(package);
-    if let Some(profile) = profile {
-        cargo.arg("--profile").arg(profile);
-    }
-    cargo.arg("--").arg(command).args(args);
+    let cargo_args = build_cargo_run_args(package, command, args, profile, no_default_features);
+    cargo.current_dir(root).args(&cargo_args);
     crate::toolchain_preflight::apply_cargo_cache_env(&mut cargo, root);
     let _run_dir = crate::headless_env::HeadlessRunDir::create().ok();
     if let Some(dir) = _run_dir.as_ref() {
@@ -358,5 +413,47 @@ mod tests {
         assert_eq!(err.code, EXIT_TOOLCHAIN);
         assert!(err.message.contains("host binary not built yet"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cargo_run_args_forward_no_default_features() {
+        let args = build_cargo_run_args(
+            "demo-host",
+            "sim",
+            &["--ticks".into(), "10".into()],
+            None,
+            true,
+        );
+        assert!(args.contains(&"--no-default-features".to_owned()));
+        let dd = args.iter().position(|a| a == "--").unwrap();
+        let ndf = args
+            .iter()
+            .position(|a| a == "--no-default-features")
+            .unwrap();
+        assert!(ndf < dd, "--no-default-features must precede `--`");
+    }
+
+    #[test]
+    fn find_prebuilt_bin_checks_bin_name_in_host_manifest() {
+        let root = std::env::temp_dir().join(format!("mp-find-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("host")).unwrap();
+        std::fs::create_dir_all(root.join("target/debug")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\n[workspace]\nmembers = [\"host\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("host/Cargo.toml"),
+            "[package]\nname = \"demo-host\"\n[[bin]]\nname = \"demo\"\npath = \"src/main.rs\"\n[dependencies]\nmp_runner = { package = \"mindpalace-runner\", path = \"../runner\" }\n",
+        )
+        .unwrap();
+        let expected = root
+            .join("target/debug")
+            .join(format!("demo{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&expected, b"").unwrap();
+        assert_eq!(find_prebuilt_bin(&root, "demo-host", None), Some(expected));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

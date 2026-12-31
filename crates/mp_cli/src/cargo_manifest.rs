@@ -96,6 +96,15 @@ impl CargoManifest {
         self.features.contains_key(name)
     }
 
+    /// Return the first `[[bin]]` name for the runner package, falling back to package name.
+    pub fn runner_bin_name(&self) -> Option<&str> {
+        let pkg = self.runner_package()?;
+        self.bin
+            .iter()
+            .find_map(|table| table.get("name").and_then(toml::Value::as_str))
+            .or(Some(pkg))
+    }
+
     pub fn runner_package(&self) -> Option<&str> {
         let name = &self.package.as_ref()?.name;
         let has_runner =

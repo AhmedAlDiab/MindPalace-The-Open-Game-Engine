@@ -15,3 +15,18 @@ fn pixel_perfect_snaps_camera_position_to_integer_pixels() {
     assert_eq!(unshaken.x, 100.0);
     assert_eq!(unshaken.y, 51.0);
 }
+
+#[test]
+fn camera_bounds_helpers_match_view_rectangle_semantics() {
+    let world = CameraBounds::from_world_size(1280.0, 720.0);
+    assert_eq!(world.min_x, 0.0);
+    assert_eq!(world.min_y, 0.0);
+    assert_eq!(world.max_x, 1280.0);
+    assert_eq!(world.max_y, 720.0);
+
+    let center = CameraBounds::from_center_range(100.0, 50.0, 500.0, 350.0, 200.0, 100.0);
+    assert_eq!(center.min_x, 0.0);
+    assert_eq!(center.max_x, 600.0);
+    assert_eq!(center.min_y, 0.0);
+    assert_eq!(center.max_y, 400.0);
+}

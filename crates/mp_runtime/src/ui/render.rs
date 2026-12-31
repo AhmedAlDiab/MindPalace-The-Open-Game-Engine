@@ -226,9 +226,13 @@ fn walk(
         (owner, offset)
     };
     let active = !now_modal
-        || widgets
-            .modal_entry()
-            .is_some_and(|m| (m.node_start..m.node_end).contains(&node_id));
+        || widgets.modal_entry().is_some_and(|m| {
+            if m.node_end > m.node_start {
+                (m.node_start..m.node_end).contains(&node_id)
+            } else {
+                node_id >= m.node_start
+            }
+        });
     let emit = active
         && match ctx.pass {
             UiPass::Base => !now_modal && owner.is_none(),

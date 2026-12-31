@@ -9,7 +9,8 @@ use serde_json::json;
 
 use crate::{
     CliError, EXIT_VALIDATION, FsAssetSource, absolute_path, diagnostic, fit_viewport, manifest,
-    print_json, print_json_verbose, project, run_compiled, sim_date, upload_headless_assets,
+    print_json, print_json_verbose, project, run_compiled_no_build_with_profile,
+    run_compiled_with_options, sim_date, upload_headless_assets,
 };
 
 fn project_root_for_spec(
@@ -44,12 +45,20 @@ pub(crate) fn run_shots(
     scene_hint: Option<&Path>,
     cli_seed: Option<u64>,
     cli_date: Option<&str>,
+    no_build: bool,
+    profile: Option<&str>,
+    no_audio: bool,
     verbose: bool,
     json_output: bool,
 ) -> Result<u8, CliError> {
     let abs_spec = absolute_path(spec_path)?;
     let root = project_root_for_spec(&abs_spec, scene_hint)?;
-    let shots = load_shots_spec(&abs_spec, &root).map_err(CliError::validation)?;
+    let mut shots = load_shots_spec(&abs_spec, &root).map_err(CliError::validation)?;
+    for shot in &mut shots {
+        if shot.scene.is_dir() {
+            shot.scene = project::resolve_scene(&shot.scene)?;
+        }
+    }
 
     let first_scene = &shots[0].scene;
     if let Some((compiled_root, package)) = project::compiled_runner(first_scene) {
@@ -69,7 +78,23 @@ pub(crate) fn run_shots(
         if verbose {
             args.push("--verbose".to_owned());
         }
-        return run_compiled(&compiled_root, &package, "snap", args);
+        if no_build {
+            return run_compiled_no_build_with_profile(
+                &compiled_root,
+                &package,
+                "snap",
+                args,
+                profile,
+            );
+        }
+        return run_compiled_with_options(
+            &compiled_root,
+            &package,
+            "snap",
+            args,
+            profile,
+            no_audio,
+        );
     }
 
     let mut renderer: Option<(u32, u32, HeadlessRenderer)> = None;

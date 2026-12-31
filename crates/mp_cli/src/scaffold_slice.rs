@@ -11,7 +11,8 @@ use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
 use crate::scaffold::{
     EngineDepMode, SCAFFOLD_RUST_VERSION as MSRV, SCAFFOLD_WASM_BINDGEN, app_id, engine_dep_line,
-    engine_dir_for, ident_for, io_error, namespace, package_name, read_cargo_config,
+    engine_dep_line_no_default_features, engine_dir_for, ident_for, io_error, namespace,
+    package_name, read_cargo_config,
 };
 use crate::templates;
 
@@ -42,7 +43,14 @@ pub fn write_slice_project_with_mode(
         dep("mp_runtime", "mindpalace-runtime", true),
         dep("mp_schema", "mindpalace-schema", true),
         dep("mp_platform", "mindpalace-platform", true),
-        dep("mp_runner", "mindpalace-runner", true),
+        engine_dep_line_no_default_features(
+            "mp_runner",
+            "mindpalace-runner",
+            &engine,
+            mode,
+            true,
+            &[],
+        ),
     );
     let crate_ident = package.replace('-', "_");
     let core_package = format!("{package}-core");
@@ -127,7 +135,7 @@ strip = false
         .map_err(io_error)?;
 
     let host_cargo = format!(
-        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n\n[target.'cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))'.dependencies]\n{c_run}\n"
+        "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{MSRV}\"\n\n[features]\ndefault = [\"desktop-audio\"]\ndesktop-audio = [\"mp_runner/desktop-cpal\"]\n\n[[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n[dependencies]\n{core_package} = {{ path = \"../core\" }}\n\n[target.'cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))'.dependencies]\n{c_run}\n"
     );
     std::fs::write(root.join("host/Cargo.toml"), host_cargo).map_err(io_error)?;
 

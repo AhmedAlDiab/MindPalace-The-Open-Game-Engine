@@ -5,8 +5,9 @@ use std::path::Path;
 use crate::CliError;
 use crate::manifest::DEFAULT_SCENE;
 use crate::scaffold::{
-    EngineDepMode, SCAFFOLD_RUST_VERSION, engine_dep_line, engine_dep_line_with_features,
-    engine_dir_for, ident_for, io_error, package_name, write_rust_project_with_mode,
+    EngineDepMode, SCAFFOLD_RUST_VERSION, engine_dep_line, engine_dep_line_no_default_features,
+    engine_dep_line_with_features, engine_dir_for, ident_for, io_error, package_name,
+    write_rust_project_with_mode,
 };
 
 pub(crate) const STARTER_LUAU: &str = r#"--!strict
@@ -58,7 +59,7 @@ pub fn write_luau_project_with_mode(
     );
     let child_runtime = engine_dep_line("mp_runtime", "mindpalace-runtime", &engine, mode, true);
     let child_script = engine_dep_line("mp_script", "mindpalace-script", &engine, mode, true);
-    let child_runner = engine_dep_line_with_features(
+    let child_runner = engine_dep_line_no_default_features(
         "mp_runner",
         "mindpalace-runner",
         &engine,
@@ -141,6 +142,7 @@ pub fn write_luau_project_with_mode(
 
     let host_cargo = format!(
         "[package]\nname = \"{host_package}\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"{SCAFFOLD_RUST_VERSION}\"\n\n\
+         [features]\ndefault = [\"desktop-audio\"]\ndesktop-audio = [\"mp_runner/desktop-cpal\"]\n\n\
          [[bin]]\nname = \"{package}\"\npath = \"src/main.rs\"\n\n\
          [dependencies]\n{core_package} = {{ path = \"../core\" }}\n\n\
          [target.'cfg(not(all(target_arch = \"wasm32\", target_os = \"unknown\")))'.dependencies]\n{child_runner}\n"

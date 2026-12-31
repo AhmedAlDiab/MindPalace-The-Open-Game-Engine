@@ -284,7 +284,12 @@ impl GameApp {
     pub fn dropped_storage_count(&self) -> u32 {
         self.host_requests.storage.dropped
     }
-    /// Deliver a platform result into the app-owned memory view.
+    /// Deliver a platform storage result into the app-owned memory view and
+    /// enqueue it once for game code to drain via [`Self::take_storage_reply`].
+    ///
+    /// **Host-only**: game systems must drain replies with
+    /// [`Self::take_storage_reply`] and read [`Self::storage`]. Do not pass a
+    /// drained reply back into `apply_storage_reply` inside a drain loop.
     pub fn apply_storage_reply(&mut self, reply: StorageReply) {
         let reply = match reply {
             StorageReply::Value { key, value } => {
@@ -359,6 +364,10 @@ impl GameApp {
         self.host_requests.replies.push(reply);
     }
     /// Consume each reply once, in host delivery order.
+    ///
+    /// Game code should read the updated state via [`Self::storage`] after
+    /// draining; never pass the returned reply back to
+    /// [`Self::apply_storage_reply`].
     pub fn take_storage_reply(&mut self) -> Option<StorageReply> {
         self.host_requests.replies.pop()
     }

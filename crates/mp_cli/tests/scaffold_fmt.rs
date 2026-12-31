@@ -62,3 +62,55 @@ fn all_scaffold_templates_are_rustfmt_clean() {
         );
     }
 }
+
+#[test]
+fn scaffold_canvas_override_keeps_entities_inside_bounds() {
+    let mp = env!("CARGO_BIN_EXE_mp");
+    for template in ["rust", "luau", "3d", "slice"] {
+        let root = std::env::temp_dir().join(format!(
+            "mp-scaffold-canvas-{template}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let status = Command::new(mp)
+            .args([
+                "new",
+                root.to_str().unwrap(),
+                "--name",
+                "demo",
+                "--template",
+                template,
+                "--canvas",
+                "960x540",
+            ])
+            .status()
+            .expect("failed to invoke mp new --canvas");
+        assert!(
+            status.success(),
+            "mp new --template {template} --canvas failed"
+        );
+        let scene_text =
+            std::fs::read_to_string(root.join("scenes/main.scene.json")).expect("scene file");
+        let scene: serde_json::Value = serde_json::from_str(&scene_text).expect("valid JSON");
+        assert_eq!(scene["canvas"]["width"], 960);
+        assert_eq!(scene["canvas"]["height"], 540);
+        if let Some(entities) = scene["root_entities"].as_array() {
+            for ent in entities {
+                if let Some(cam) = ent["components"].get("Camera2D") {
+                    assert_eq!(cam["x"].as_f64(), Some(480.0), "{template} camera x");
+                    assert_eq!(cam["y"].as_f64(), Some(270.0), "{template} camera y");
+                }
+                if let Some(tr) = ent["components"].get("Transform") {
+                    let x = tr["x"].as_f64().unwrap_or(0.0);
+                    let y = tr["y"].as_f64().unwrap_or(0.0);
+                    assert!(
+                        (0.0..=960.0).contains(&x) && (0.0..=540.0).contains(&y),
+                        "{template}: entity {:?} transform ({x}, {y}) outside 960x540",
+                        ent["name"]
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

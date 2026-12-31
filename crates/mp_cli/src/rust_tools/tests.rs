@@ -214,3 +214,39 @@ fn virtual_workspace_expands_concrete_and_wildcard_members() {
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn progress_line_filter_surfaces_real_alsa_and_error_diagnostics() {
+    let stderr = "\
+   Downloading crates ...
+  Downloaded alsa-sys v0.3.1
+   Compiling alsa-sys v0.3.1
+    Checking mindpalace-audio v0.21.0
+error: failed to run custom build command for `alsa-sys v0.3.1`
+pkg-config has not been configured to support cross-compilation.
+";
+    let stage = cargo_stage(false, "", stderr);
+    assert!(!stage.ok);
+    assert!(!stage.diagnostics.is_empty());
+    let joined: Vec<&str> = stage
+        .diagnostics
+        .iter()
+        .filter_map(|d| d["message"].as_str())
+        .collect();
+    assert!(
+        joined
+            .iter()
+            .any(|m| m.contains("alsa-sys") && m.contains("error:")),
+        "expected alsa-sys error diagnostic, got {joined:?}"
+    );
+    assert!(
+        joined.iter().any(|m| m.contains("pkg-config")),
+        "expected pkg-config diagnostic, got {joined:?}"
+    );
+    for m in &joined {
+        assert!(
+            !is_cargo_progress_line(m),
+            "progress line leaked into diagnostics: {m}"
+        );
+    }
+}

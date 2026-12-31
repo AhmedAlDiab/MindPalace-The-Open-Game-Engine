@@ -56,3 +56,6 @@ pub use widgets::{
 #[cfg(test)]
 #[path = "exclusive_modal_tests.rs"]
 mod exclusive_modal_tests;
+#[cfg(test)]
+#[path = "modal_toggle_tests.rs"]
+mod modal_toggle_tests;

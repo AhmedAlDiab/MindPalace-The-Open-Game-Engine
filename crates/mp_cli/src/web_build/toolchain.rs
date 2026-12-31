@@ -123,6 +123,14 @@ fn inspect_root(root: &Path) -> Result<WebScriptingToolchain, String> {
         )
     })?;
     let major_version = detect_wasi_sdk_major(root);
+    if let Some(major) = major_version
+        && major > 34
+    {
+        return Err(format!(
+            "unsupported wasi-sdk {major} at {} (only wasi-sdk 34.0 and earlier are tested for scripted web builds; install wasi-sdk 34.0 and set WASI_SDK_PATH)",
+            root.display()
+        ));
+    }
     Ok(WebScriptingToolchain {
         root: root.to_path_buf(),
         clang,
@@ -173,5 +181,43 @@ fn exe_name(base: &str) -> String {
         format!("{base}.exe")
     } else {
         base.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspect_root_fails_closed_on_wasi_sdk_above_34() {
+        let root = std::env::temp_dir().join(format!("mp-wasi-35-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        let eh = root.join("share/wasi-sysroot/lib/wasm32-wasip1/eh");
+        let builtins = root.join("lib/clang/20/lib/wasm32-unknown-wasip1");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&eh).unwrap();
+        fs::create_dir_all(&builtins).unwrap();
+        for tool in ["clang", "clang++", "llvm-ar"] {
+            fs::write(bin.join(exe_name(tool)), b"").unwrap();
+        }
+        fs::write(
+            root.join("share/wasi-sysroot/lib/wasm32-wasip1/libc.a"),
+            b"",
+        )
+        .unwrap();
+        for lib in ["libc++.a", "libc++abi.a", "libunwind.a"] {
+            fs::write(eh.join(lib), b"").unwrap();
+        }
+        fs::write(builtins.join("libclang_rt.builtins.a"), b"").unwrap();
+        fs::write(root.join("VERSION"), "35.0\n").unwrap();
+
+        let err = match inspect_root(&root) {
+            Ok(_) => panic!("wasi-sdk 35 must fail closed"),
+            Err(e) => e,
+        };
+        assert!(err.contains("unsupported wasi-sdk 35"), "{err}");
+        assert!(err.contains("34.0"), "{err}");
+        let _ = fs::remove_dir_all(&root);
     }
 }

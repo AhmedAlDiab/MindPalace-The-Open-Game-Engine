@@ -35,7 +35,7 @@ pub use mp_core::{
     Aabb2d, Circle2d, Color, DeterministicRng, Easing, Ray2d, RayHit2d, Spring1d, Spring2d,
     SpringConfig, SpringError, StableId, Vec2, raycast_aabb, raycast_circle,
 };
-pub use mp_ecs::MpWorld;
+pub use mp_ecs::{Entity, MpWorld};
 pub use mp_platform::replies::{
     AdReply, BannerEventKind, BannerReply, ConsentReply, decode_ad_reply, decode_banner_reply,
     decode_consent_reply,

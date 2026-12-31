@@ -15,6 +15,7 @@ use crate::{CliError, print_json, print_json_verbose};
 pub struct PerceptionOptions<'a> {
     pub scene_path: &'a Path,
     pub tick: u64,
+    pub input: Option<&'a Path>,
     pub seed: Option<u64>,
     pub date: Option<&'a str>,
     pub out: Option<&'a Path>,
@@ -23,6 +24,9 @@ pub struct PerceptionOptions<'a> {
     pub ascii: bool,
     pub dom: bool,
     pub crop: Option<&'a str>,
+    pub no_build: bool,
+    pub profile: Option<&'a str>,
+    pub no_audio: bool,
     pub verbose: bool,
     pub json_output: bool,
 }
@@ -43,6 +47,12 @@ pub fn run_perception(opts: PerceptionOptions<'_>) -> Result<u8, CliError> {
             "--tick".to_owned(),
             opts.tick.to_string(),
         ];
+        if let Some(input) = opts.input {
+            args.extend([
+                "--input".to_owned(),
+                crate::absolute_path(input)?.display().to_string(),
+            ]);
+        }
         if let Some(seed) = opts.seed {
             args.extend(["--seed".to_owned(), seed.to_string()]);
         }
@@ -76,10 +86,32 @@ pub fn run_perception(opts: PerceptionOptions<'_>) -> Result<u8, CliError> {
         if opts.verbose {
             args.push("--verbose".to_owned());
         }
-        return crate::run_compiled(&root, &package, "snap", args);
+        if opts.no_build {
+            return crate::run_compiled_no_build_with_profile(
+                &root,
+                &package,
+                "snap",
+                args,
+                opts.profile,
+            );
+        }
+        return crate::run_compiled_with_options(
+            &root,
+            &package,
+            "snap",
+            args,
+            opts.profile,
+            opts.no_audio,
+        );
     }
 
-    let mut app = crate::load_snap_app(scene_path, opts.tick, opts.seed, opts.date)?;
+    let mut app = crate::load_snap_app(scene_path, 0, opts.seed, opts.date)?;
+    if let Some(input_path) = opts.input {
+        let script = crate::diagnostic::read_input_script(input_path)?;
+        let _ = mp_runtime::replay::run_replay_with_ui(&mut app, Some(script), opts.tick);
+    } else if opts.tick > 0 {
+        let _ = mp_runtime::replay::run_replay_with_ui(&mut app, None, opts.tick);
+    }
     let canvas = (
         app.scene().canvas.width.max(1),
         app.scene().canvas.height.max(1),

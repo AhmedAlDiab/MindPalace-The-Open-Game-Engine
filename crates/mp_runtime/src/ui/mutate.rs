@@ -95,6 +95,7 @@ impl UiTree {
             .widgets
             .set_modal_with_exclusive(widget, open, exclusive);
         if ok && (was != self.widgets.modal_is_open(widget) || prev_top != self.widgets.modal()) {
+            self.mark_dirty();
             self.rebuild_hit();
         }
         ok

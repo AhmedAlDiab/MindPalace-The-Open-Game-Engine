@@ -539,6 +539,9 @@ enum Command {
         /// Optional Cargo profile forwarded when delegating to a compiled host binary.
         #[arg(long)]
         profile: Option<String>,
+        /// Pass `--no-default-features` when building a compiled host binary (ALSA-free Linux CI).
+        #[arg(long = "no-audio")]
+        no_audio: bool,
         /// Emit machine-readable JSON.
         #[arg(long)]
         json: bool,
@@ -660,7 +663,7 @@ enum Command {
         #[arg(long, conflicts_with_all = ["gif", "filmstrip"])]
         tick: Option<u64>,
         /// Input replay JSON script to apply before rendering.
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "ascii", "dom", "crop", "filmstrip", "gif"])]
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["shots", "diff", "matrix", "queries", "filmstrip", "gif"])]
         input: Option<PathBuf>,
         /// Deterministic RNG seed.
         #[arg(long)]
@@ -737,6 +740,9 @@ enum Command {
         /// Optional Cargo profile forwarded when delegating to a compiled host binary.
         #[arg(long)]
         profile: Option<String>,
+        /// Pass `--no-default-features` when building a compiled host binary (ALSA-free Linux CI).
+        #[arg(long = "no-audio")]
+        no_audio: bool,
         /// Attach `ScriptPlugin` and run tick 0 / `on_init` before snapping (scripted projects).
         #[arg(long = "run-init")]
         run_init: bool,
@@ -1855,16 +1861,17 @@ fn run_compiled(
     cargo::run(root, package, command, &args, want_json)
 }
 
-/// Forward a command to a game's statically compiled `mp_runner` binary with an optional Cargo profile.
-fn run_compiled_with_profile(
+/// Forward a command to a compiled `mp_runner` binary with optional profile and `--no-audio`.
+fn run_compiled_with_options(
     root: &Path,
     package: &str,
     command: &str,
     args: Vec<String>,
     profile: Option<&str>,
+    no_audio: bool,
 ) -> Result<u8, CliError> {
     let want_json = json_requested() || args.iter().any(|a| a == "--json");
-    cargo::run_with_profile(root, package, command, &args, want_json, profile)
+    cargo::run_with_options(root, package, command, &args, want_json, profile, no_audio)
 }
 
 /// Forward a command to a prebuilt `mp_runner` binary without invoking `cargo build`.
@@ -2091,6 +2098,7 @@ fn main() -> ExitCode {
             time,
             no_build,
             profile,
+            no_audio,
             json,
             verbose,
             path,
@@ -2113,6 +2121,7 @@ fn main() -> ExitCode {
                 time,
                 no_build,
                 profile,
+                no_audio,
                 verbose,
             },
         ),
@@ -2220,6 +2229,7 @@ fn main() -> ExitCode {
             json,
             no_build,
             profile,
+            no_audio,
             run_init,
         } => {
             let tick = tick.unwrap_or(0);
@@ -2277,6 +2287,9 @@ fn main() -> ExitCode {
                     scene.as_deref(),
                     seed,
                     date.as_deref(),
+                    no_build,
+                    profile.as_deref(),
+                    no_audio,
                     verbose,
                     json,
                 )
@@ -2318,6 +2331,7 @@ fn main() -> ExitCode {
                         snap_perception::run_perception(snap_perception::PerceptionOptions {
                             scene_path: &scene,
                             tick,
+                            input: input.as_deref(),
                             seed,
                             date: date.as_deref(),
                             out: out.as_deref(),
@@ -2326,6 +2340,9 @@ fn main() -> ExitCode {
                             ascii,
                             dom,
                             crop: crop.as_deref(),
+                            no_build,
+                            profile: profile.as_deref(),
+                            no_audio,
                             verbose,
                             json_output: json,
                         })
@@ -2357,6 +2374,7 @@ fn main() -> ExitCode {
                         json,
                         no_build,
                         profile.as_deref(),
+                        no_audio,
                         run_init,
                     ),
                     Err(err) => Err(err),
@@ -3557,6 +3575,8 @@ struct SimOutput {
     no_build: bool,
     /// Optional Cargo profile forwarded when delegating to a compiled host binary.
     profile: Option<String>,
+    /// Pass `--no-default-features` when building a compiled host binary.
+    no_audio: bool,
     /// Bypass the 32 KB `--json` stdout cap.
     verbose: bool,
 }
@@ -3706,7 +3726,14 @@ fn cmd_sim(
                 output.profile.as_deref(),
             );
         }
-        return run_compiled_with_profile(&root, &package, "sim", args, output.profile.as_deref());
+        return run_compiled_with_options(
+            &root,
+            &package,
+            "sim",
+            args,
+            output.profile.as_deref(),
+            output.no_audio,
+        );
     }
     let scene_path = project::resolve_scene(path)?;
     let scene = match project::load_scene(&scene_path) {
@@ -4012,6 +4039,7 @@ fn cmd_snap(
     json_output: bool,
     no_build: bool,
     profile: Option<&str>,
+    no_audio: bool,
     run_init: bool,
 ) -> Result<u8, CliError> {
     let text_assertions: Vec<snap_expect_text::TextAssertion> = expect_text
@@ -4093,7 +4121,7 @@ fn cmd_snap(
         if no_build {
             return run_compiled_no_build_with_profile(&root, &package, "snap", args, profile);
         }
-        return run_compiled_with_profile(&root, &package, "snap", args, profile);
+        return run_compiled_with_options(&root, &package, "snap", args, profile, no_audio);
     }
     let scene = project::load_scene(scene_path)?;
     let (canvas_width, canvas_height) = (scene.canvas.width.max(1), scene.canvas.height.max(1));
@@ -4900,11 +4928,25 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
     };
 
     let mut warnings = Vec::new();
+    let cargo_home_env = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+    let home_env = std::env::var_os("HOME").map(PathBuf::from);
     if rustc.is_none() {
-        warnings.push("rustc is not installed".to_owned());
+        if let Some(hint) =
+            probe_cargo_bin_hint(cargo_home_env.as_deref(), home_env.as_deref(), "rustc")
+        {
+            warnings.push(hint);
+        } else {
+            warnings.push("rustc is not installed".to_owned());
+        }
     }
     if cargo.is_none() {
-        warnings.push("cargo is not installed".to_owned());
+        if let Some(hint) =
+            probe_cargo_bin_hint(cargo_home_env.as_deref(), home_env.as_deref(), "cargo")
+        {
+            warnings.push(hint);
+        } else {
+            warnings.push("cargo is not installed".to_owned());
+        }
     }
     if !engine_ok {
         warnings.push(
@@ -5148,6 +5190,47 @@ fn cmd_bake(command: BakeCommand) -> Result<u8, CliError> {
             verbose,
         }),
     }
+}
+
+/// Check `$CARGO_HOME/bin` and `$HOME/.cargo/bin` when a Rust tool is missing from `PATH`.
+fn probe_cargo_bin_hint(
+    cargo_home: Option<&Path>,
+    home: Option<&Path>,
+    tool: &str,
+) -> Option<String> {
+    let exe = format!("{tool}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(dir) = cargo_home
+        && dir.join("bin").join(&exe).is_file()
+    {
+        return Some(format!(
+            "{tool} not on PATH, but found in {}/bin; run: export PATH=\"{}/bin:$PATH\"",
+            dir.display(),
+            dir.display()
+        ));
+    }
+    if let Some(dir) = home
+        && dir.join(".cargo").join("bin").join(&exe).is_file()
+    {
+        return Some(format!(
+            "{tool} not on PATH, but found in {}/.cargo/bin; run: export PATH=\"$HOME/.cargo/bin:$PATH\"",
+            dir.display()
+        ));
+    }
+    None
+}
+
+#[test]
+fn probe_cargo_bin_hint_detects_home_cargo_bin() {
+    let root = std::env::temp_dir().join(format!("mp-doctor-hint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bin = root.join(".cargo/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let rustc = bin.join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+    std::fs::write(&rustc, b"").unwrap();
+    let hint = probe_cargo_bin_hint(None, Some(&root), "rustc").expect("hint expected");
+    assert!(hint.contains(r#"export PATH="$HOME/.cargo/bin:$PATH""#));
+    assert!(probe_cargo_bin_hint(None, Some(&root), "cargo").is_none());
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn command_version(program: &str) -> Option<String> {
