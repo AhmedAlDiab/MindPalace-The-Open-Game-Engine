@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use mp_platform::storage::browser::{
     BrowserStorage, BrowserStorageBacking, classify_browser_storage_error, encode_storage_reply,
 };
-use mp_platform::storage::{StorageError, StorageReply, SyncStorage, validate_key};
+use mp_platform::storage::{StorageError, StorageReply, SyncStorage};
 use mp_platform::{PlatformEvent, StorageService};
+use mp_runtime::StorageRequest;
 
+use crate::host_storage;
 use crate::platform::BrowserPlatform;
 
 /// No JS handles cross service trait boundaries or survive an operation.
@@ -70,14 +72,11 @@ fn js_storage_error(error: wasm_bindgen::JsValue) -> StorageError {
 impl BrowserPlatform {
     /// Hydrate before registration/init; only an unavailable startup accessor uses RAM.
     pub(crate) fn hydrate_storage(&self) -> Result<mp_runtime::MemoryStorage, StorageError> {
-        if self.storage_probe.clone()? {
-            mp_runtime::MemoryStorage::from_backend(&BrowserStorage::new(
-                self.namespace(),
-                LocalStorageBacking,
-            ))
-        } else {
-            Ok(mp_runtime::MemoryStorage::new())
-        }
+        host_storage::hydrate_browser_storage(
+            self.namespace(),
+            &self.storage_probe,
+            LocalStorageBacking,
+        )
     }
 
     /// Whether this session selected persistence at startup, without retrying the probe.
@@ -85,40 +84,25 @@ impl BrowserPlatform {
         matches!(self.storage_probe, Ok(true))
     }
 
-    fn storage_backend(
-        &self,
-        key: Option<&str>,
-    ) -> Result<BrowserStorage<LocalStorageBacking>, StorageError> {
-        if let Some(key) = key {
-            validate_key(key).map_err(|error| StorageError::InvalidKey(error.to_string()))?;
-        }
+    /// Flush the backing store directly without enqueueing an unsolicited reply.
+    pub(crate) fn sync_flush_storage(&self) -> Result<(), StorageError> {
         if !self.storage_probe.clone()? {
             return Err(StorageError::Unsupported);
         }
-        Ok(BrowserStorage::new(self.namespace(), LocalStorageBacking))
+        BrowserStorage::new(self.namespace(), LocalStorageBacking).flush()
     }
 
     fn enqueue_reply(&self, reply: StorageReply) {
         self.enqueue(PlatformEvent::StorageEvent(encode_storage_reply(&reply)));
     }
 
-    fn fail(&self, key: Option<&str>, error: StorageError) {
-        let key = key.map(str::to_owned);
-        let reply = match error {
-            StorageError::InvalidKey(_) => StorageReply::BadPayload { key },
-            StorageError::CorruptedOrInvalidated if key.is_some() => StorageReply::Corrupted {
-                key: key.unwrap_or_default(),
-            },
-            error => StorageReply::Failed {
-                key,
-                reason: match error {
-                    StorageError::Unsupported => "unsupported".into(),
-                    StorageError::QuotaExceeded(detail) => format!("quota_exceeded: {detail}"),
-                    other => format!("io: {other}"),
-                },
-            },
-        };
-        self.enqueue_reply(reply);
+    fn execute_request(&self, request: StorageRequest) {
+        self.enqueue_reply(host_storage::execute_browser_storage_request(
+            self.namespace(),
+            &self.storage_probe,
+            || LocalStorageBacking,
+            request,
+        ));
     }
 }
 
@@ -128,58 +112,29 @@ impl StorageService for BrowserPlatform {
     }
 
     fn read(&self, key: &str) {
-        match self
-            .storage_backend(Some(key))
-            .and_then(|storage| storage.read(key))
-        {
-            Ok(value) => self.enqueue_reply(StorageReply::Value {
-                key: key.into(),
-                value,
-            }),
-            Err(StorageError::NotFound) => {
-                self.enqueue_reply(StorageReply::Missing { key: key.into() })
-            }
-            Err(error) => self.fail(Some(key), error),
-        }
+        self.execute_request(StorageRequest::Read {
+            key: key.to_owned(),
+        });
     }
 
     fn save(&self, key: &str, value: &[u8]) {
-        match self
-            .storage_backend(Some(key))
-            .and_then(|storage| storage.save(key, value))
-        {
-            Ok(()) => self.enqueue_reply(StorageReply::Written { key: key.into() }),
-            Err(error) => self.fail(Some(key), error),
-        }
+        self.execute_request(StorageRequest::Save {
+            key: key.to_owned(),
+            value: value.to_vec(),
+        });
     }
 
     fn delete(&self, key: &str) {
-        match self
-            .storage_backend(Some(key))
-            .and_then(|storage| storage.delete(key))
-        {
-            Ok(()) => self.enqueue_reply(StorageReply::Deleted { key: key.into() }),
-            Err(error) => self.fail(Some(key), error),
-        }
+        self.execute_request(StorageRequest::Delete {
+            key: key.to_owned(),
+        });
     }
 
     fn list(&self) {
-        match self
-            .storage_backend(None)
-            .and_then(|storage| storage.list())
-        {
-            Ok(keys) => self.enqueue_reply(StorageReply::Keys(keys)),
-            Err(error) => self.fail(None, error),
-        }
+        self.execute_request(StorageRequest::List);
     }
 
     fn flush(&self) {
-        match self
-            .storage_backend(None)
-            .and_then(|storage| storage.flush())
-        {
-            Ok(()) => self.enqueue_reply(StorageReply::Flushed),
-            Err(error) => self.fail(None, error),
-        }
+        self.execute_request(StorageRequest::Flush);
     }
 }

@@ -27,6 +27,10 @@ default = []
 scripting = ["dep:mp_script"]
 
 [dependencies]
+mp_platform.workspace = true
+mp_runtime.workspace = true
+mp_schema.workspace = true
+mp_script = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 
@@ -34,13 +38,9 @@ serde_json.workspace = true
 js-sys = "=0.3.107"
 log.workspace = true
 mp_audio.workspace = true
-mp_platform.workspace = true
 mp_render.workspace = true
 mp_render_2d.workspace = true
 mp_render_3d.workspace = true
-mp_runtime.workspace = true
-mp_schema.workspace = true
-mp_script = { workspace = true, optional = true }
 mp_ui.workspace = true
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"

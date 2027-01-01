@@ -163,10 +163,12 @@ requires `--abi all`, and the base `arm64-v8a` APK ceiling remains
   full reply queues defer FIFO work rather than lose completions. Applying a
   reply updates RAM but invokes no callback inline; follow-up requests from
   later callbacks wait for the next turn. Script flush completion ownership is
-  recorded separately from unrelated host List/Flush requests. Hybrid storage
-  wiring adds no plugin, Luau initialization or simulation steps; its live
-  browser storage regression is limited to persistence/startup hydration, not
-  script flush or callback servicing.
+  recorded separately from unrelated host List/Flush requests. The hybrid 3D
+  browser host shares the same fixed-timestep `GameApp` loop, bounded storage
+  turn pump, `visibilitychange`/`pagehide`/`beforeunload` flush listeners, and
+  optional `#[cfg(feature = "scripting")]` Luau initialization (after pre-boot
+  storage hydration) as the 2D host; scriptless Rust-only hybrid scenes keep
+  zero scripting overhead.
 - **Persistence limits**: localStorage `Flush` acknowledges access, not OS-level
   power-loss durability. Storage handles are reacquired per operation. A fresh
   namespace inventory validates quotas before writes, but inventory plus write

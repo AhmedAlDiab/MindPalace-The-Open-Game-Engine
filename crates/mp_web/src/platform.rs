@@ -144,6 +144,34 @@ impl PlatformServices for BrowserPlatform {
     }
 }
 
+impl crate::host_storage::WebStoragePort for BrowserPlatform {
+    fn storage_probe(&self) -> Result<bool, StorageError> {
+        self.storage_probe.clone()
+    }
+
+    fn pending_storage_events(&self) -> usize {
+        self.pending_storage_events()
+    }
+
+    fn dispatch_storage_request(&self, request: StorageRequest) {
+        match request {
+            StorageRequest::Read { key } => self.storage().read(&key),
+            StorageRequest::Save { key, value } => self.storage().save(&key, &value),
+            StorageRequest::Delete { key } => self.storage().delete(&key),
+            StorageRequest::List => self.storage().list(),
+            StorageRequest::Flush => self.storage().flush(),
+        }
+    }
+
+    fn take_storage_events(&self, limit: usize) -> [Option<PlatformEvent>; MAX_STORAGE_REPLIES] {
+        self.take_storage_events(limit)
+    }
+
+    fn sync_flush_storage(&self) -> Result<(), StorageError> {
+        BrowserPlatform::sync_flush_storage(self)
+    }
+}
+
 /// Service one bounded storage turn per RAF, independently of fixed tick count.
 /// Other platform completions are consumed only from their entry snapshot.
 #[allow(dead_code)]
@@ -178,30 +206,7 @@ pub(crate) fn drain_platform(
             ImeRequest::Hide => platform.dispatch(UiCommand::HideIme),
         }
     }
-    let pending = platform.pending_storage_events();
-    if platform.storage_is_persistent() {
-        let budget = app.storage_reply_slots_remaining().saturating_sub(pending);
-        let requests = app.take_storage_request_batch(budget);
-        for request in requests.into_iter().flatten() {
-            match request {
-                StorageRequest::Read { key } => platform.storage().read(&key),
-                StorageRequest::Save { key, value } => platform.storage().save(&key, &value),
-                StorageRequest::Delete { key } => platform.storage().delete(&key),
-                StorageRequest::List => platform.storage().list(),
-                StorageRequest::Flush => platform.storage().flush(),
-            }
-        }
-    } else if pending != 0 {
-        return Err(crate::WebError::new(
-            "unexpected storage completion in nonpersistent session",
-        ));
-    } else if let Err(error) = &platform.storage_probe {
-        return Err(crate::WebError::new(format!(
-            "browser storage startup failed: {error}"
-        )));
-    } else {
-        mp_runtime::host_requests::drain_memory_storage(app);
-    }
+    crate::host_storage::pump_storage_turn(app, platform)?;
     for request in app.drain_ad_requests() {
         crate::portal_bridge::dispatch_ad_request(window, &request, platform);
     }
@@ -210,13 +215,7 @@ pub(crate) fn drain_platform(
     while app.take_screenshot_request().is_some() {
         log::debug!("browser platform ignores screenshot request");
     }
-    let completions = platform.take_storage_events(app.storage_reply_slots_remaining());
     let other_count = platform.pending_other_events();
-    for event in completions.into_iter().flatten() {
-        if let PlatformEvent::StorageEvent(payload) = event {
-            app.apply_storage_reply(mp_platform::decode_reply(&payload));
-        }
-    }
     for _ in 0..other_count {
         let Some(event) = platform.take_other_event() else {
             break;

@@ -21,6 +21,10 @@ mod bundle;
 mod canvas_math;
 mod error;
 #[allow(dead_code)]
+mod host_loop;
+#[allow(dead_code)]
+mod host_storage;
+#[allow(dead_code)]
 mod hybrid_plan;
 #[allow(dead_code)]
 mod input_core;
@@ -66,6 +70,8 @@ mod hybrid_types;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
 mod input;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod lifecycle_flush;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub mod platform;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

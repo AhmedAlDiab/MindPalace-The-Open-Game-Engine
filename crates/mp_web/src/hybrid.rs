@@ -1,7 +1,6 @@
 //! Async browser host loop for hybrid 3D scenes with a 2D HUD overlay.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -10,7 +9,6 @@ use mp_platform::AssetSource;
 use mp_render::GpuBackend;
 use mp_render_2d::{QuadInstance, fit_viewport};
 use mp_render_3d::Renderer3D;
-use mp_runtime::GameApp;
 use web_sys::Window;
 
 pub use crate::hybrid_types::{Hybrid3DFrame, Hybrid3DView};
@@ -22,8 +20,10 @@ use crate::dom;
 use crate::error::WebError;
 use crate::fetch;
 use crate::host;
+use crate::host_loop;
 use crate::hybrid_render::HybridRenderHost;
 use crate::input::{CanvasMapping, InputBindings, InputState};
+use crate::lifecycle_flush::LifecycleFlushListeners;
 use crate::platform::{self, BrowserPlatform};
 use crate::portal_bridge::{self, PortalLifecycleAction, PortalLifecycleState};
 
@@ -83,6 +83,8 @@ where
     Ok(())
 }
 
+// LifecycleFlushListeners uses try_borrow_mut and defers flushes while render_frame awaits.
+#[allow(clippy::await_holding_refcell_ref)]
 async fn run<S, Setup, F>(
     window: Window,
     font_path: String,
@@ -109,29 +111,21 @@ where
     let initial_storage = platform
         .hydrate_storage()
         .map_err(|error| WebError::new(format!("browser storage startup failed: {error}")))?;
-    let mut app = if platform.storage_is_persistent() {
-        GameApp::from_scene_with_external_storage(
-            loaded.scene,
-            manifest.seed,
-            Some(Arc::clone(&source)),
-            PathBuf::from(&manifest.scene),
-            None,
-            initial_storage,
-        )
-    } else {
-        GameApp::from_scene_with_initial_storage(
-            loaded.scene,
-            manifest.seed,
-            Some(Arc::clone(&source)),
-            PathBuf::from(&manifest.scene),
-            None,
-            initial_storage,
-        )
-    }
-    .map_err(|error| WebError::new(format!("game initialization failed: {error}")))?;
-    app.set_audio(AudioHandle::null(ClipBank::new().into_shared()));
-    app.prepare_initial_frame();
-    app.emit_runtime_hook_logs();
+    let active_plugin = host_loop::build_script_plugin(&manifest, &source, false)?;
+    let bank = active_plugin
+        .as_deref()
+        .and_then(|plugin| plugin.audio_bank())
+        .unwrap_or_else(|| ClipBank::new().into_shared());
+    let mut app = host_loop::build_web_app(
+        loaded.scene,
+        &manifest,
+        Arc::clone(&source),
+        active_plugin.as_deref(),
+        initial_storage,
+        platform.storage_is_persistent(),
+    )?;
+    app.set_audio(AudioHandle::null(bank));
+    host_loop::finish_web_app_init(&mut app)?;
     let backend = selected_backend(&options, &manifest);
     let canvas = dom::ensure_canvas(&window, &options.canvas_id)?;
     dom::mark_loading(&window, &options.canvas_id);
@@ -165,6 +159,8 @@ where
     });
     let _bindings = InputBindings::new(&window, &canvas, Rc::clone(&input_state), unlock_audio)?;
     let _look = crate::pointer_lock::LookListeners::new(&window, &canvas, Rc::clone(&input_state))?;
+    let app = Rc::new(RefCell::new(app));
+    let flush_listeners = LifecycleFlushListeners::new(&window, Rc::clone(&app), platform.clone())?;
     let mut portal_lifecycle = PortalLifecycleState::new();
     if matches!(
         portal_lifecycle.on_resume(),
@@ -173,75 +169,93 @@ where
         portal_bridge::call_gameplay_start(&window);
     }
     let mut scratch = Vec::new();
-    let mut frame = host::FrameState::new();
+    let mut frame = host_loop::FrameState::new();
     let mut presented_frames: u64 = 0;
+    let max_ticks = host_loop::effective_max_ticks(&manifest, &options);
     loop {
         let timestamp = host::next_frame(&window).await?;
         let delta = frame.begin_frame(timestamp);
-        portal_bridge::sync_portal_visibility(&window, &mut app, &mut portal_lifecycle);
-        if window.document().is_some_and(|doc| doc.hidden()) {
-            input_state.borrow_mut().look.on_blur_or_hidden();
-        }
         let next_physical =
             host::physical_size_clamped(&window, &canvas, render.max_texture_dimension_2d())?;
         if next_physical != physical {
             physical = next_physical;
             render.resize(physical[0], physical[1]);
         }
-        let (canvas_w, canvas_h) = app.canvas_size();
-        let viewport = fit_viewport(
-            physical[0],
-            physical[1],
-            canvas_w as f32 / canvas_h.max(1) as f32,
-        );
-        let mapping = CanvasMapping::new(physical, viewport, [canvas_w as f32, canvas_h as f32]);
-        let (touches, key_actions, cursor, wheel) = {
-            let mut input = input_state.borrow_mut();
-            (
-                input.take_touches(&mapping),
-                input.take_key_actions(),
-                input.take_cursor(&mapping),
-                input.take_wheel(),
-            )
-        };
-        if wheel != [0.0, 0.0] {
-            app.on_wheel(wheel[0], wheel[1]);
-        }
-        if let Some(update) = cursor {
-            match update {
-                Some([x, y]) => app.on_cursor_move(x, y),
-                None => app.clear_cursor(),
-            }
-        }
-        for action in key_actions {
-            match action {
-                crate::keyboard_core::KeyAction::Down(code) => app.on_key_down(&code),
-                crate::keyboard_core::KeyAction::Up(code) => app.on_key_up(&code),
-                crate::keyboard_core::KeyAction::Blur => app.clear_keys(),
-            }
-        }
-        crate::pointer_lock::sync_frame(&window, &canvas, &input_state, &mut app);
-        crate::gamepad::poll_gamepads(&window, &mut app);
-        for touch in touches {
-            app.push_touch_event(touch);
-        }
-        platform::drain_platform(&mut app, &platform, &window)?;
-        audio::pump_audio(&mut app, &bridge, delta, &mut scratch);
-        if render
-            .render_frame(
-                &canvas,
-                physical,
-                &*source,
-                &font_path,
-                delta as f32,
-                &app,
-                &mut setup,
-                &mut frame_cb,
-            )
-            .await?
         {
+            let mut app_ref = app.borrow_mut();
+            flush_listeners.drain_deferred(&mut app_ref, &platform)?;
+            portal_bridge::sync_portal_visibility(&window, &mut app_ref, &mut portal_lifecycle);
+            if window.document().is_some_and(|doc| doc.hidden()) {
+                input_state.borrow_mut().look.on_blur_or_hidden();
+            }
+            let (canvas_w, canvas_h) = app_ref.canvas_size();
+            let viewport = fit_viewport(
+                physical[0],
+                physical[1],
+                canvas_w as f32 / canvas_h.max(1) as f32,
+            );
+            let mapping =
+                CanvasMapping::new(physical, viewport, [canvas_w as f32, canvas_h as f32]);
+            let (touches, key_actions, cursor, wheel) = {
+                let mut input = input_state.borrow_mut();
+                (
+                    input.take_touches(&mapping),
+                    input.take_key_actions(),
+                    input.take_cursor(&mapping),
+                    input.take_wheel(),
+                )
+            };
+            if wheel != [0.0, 0.0] {
+                app_ref.on_wheel(wheel[0], wheel[1]);
+            }
+            if let Some(update) = cursor {
+                match update {
+                    Some([x, y]) => app_ref.on_cursor_move(x, y),
+                    None => app_ref.clear_cursor(),
+                }
+            }
+            for action in key_actions {
+                match action {
+                    crate::keyboard_core::KeyAction::Down(code) => app_ref.on_key_down(&code),
+                    crate::keyboard_core::KeyAction::Up(code) => app_ref.on_key_up(&code),
+                    crate::keyboard_core::KeyAction::Blur => app_ref.clear_keys(),
+                }
+            }
+            crate::pointer_lock::sync_frame(&window, &canvas, &input_state, &mut app_ref);
+            crate::gamepad::poll_gamepads(&window, &mut app_ref);
+            for touch in touches {
+                app_ref.push_touch_event(touch);
+            }
+            frame.step_fixed(&mut app_ref, delta, max_ticks, || {})?;
+            crate::pointer_lock::sync_request(
+                &window,
+                &canvas,
+                &input_state,
+                app_ref.pointer_lock_requested(),
+            );
+            app_ref.emit_runtime_hook_logs();
+            platform::drain_platform(&mut app_ref, &platform, &window)?;
+            audio::pump_audio(&mut app_ref, &bridge, delta, &mut scratch);
+        }
+        let presented = {
+            let app_ref = app.borrow();
+            render
+                .render_frame(
+                    &canvas,
+                    physical,
+                    &*source,
+                    &font_path,
+                    delta as f32,
+                    &app_ref,
+                    &mut setup,
+                    &mut frame_cb,
+                )
+                .await?
+        };
+        if presented {
             presented_frames = presented_frames.saturating_add(1);
             dom::mark_ready(&canvas, render.active_backend(), presented_frames);
         }
+        flush_listeners.drain_deferred(&mut app.borrow_mut(), &platform)?;
     }
 }
