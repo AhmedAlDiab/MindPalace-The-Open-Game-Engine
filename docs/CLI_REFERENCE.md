@@ -385,7 +385,11 @@ with `--lan`; without `--bind`, `--port`, or `--lan` the interactive desktop
 preview runs instead. The server binds loopback `127.0.0.1` by default (`0.0.0.0`
 with `--lan` or `--bind 0.0.0.0`), prints the actual bound port (port `0` reports
 the OS-selected port), and formats IPv6 URLs with brackets such as
-`http://[::1]:8080/`.
+`http://[::1]:8080/`. The server re-resolves the bundle root per request so
+atomic file overwrites and directory swaps serve updated assets immediately,
+emits `Cache-Control: no-store, no-cache, must-revalidate` and
+`Pragma: no-cache` without `ETag`/`304`, and enforces canonical path containment
+against traversal and escaping symlinks.
 
 Then open `http://127.0.0.1:8080/` in a WebGPU- or WebGL2-capable browser. Both
 `examples/m2_arcade` (2D) and `examples/m4_hybrid_3d` (hybrid 3D + 2D HUD)

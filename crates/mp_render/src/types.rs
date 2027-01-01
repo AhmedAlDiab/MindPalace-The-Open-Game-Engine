@@ -54,6 +54,15 @@ impl TextureFormat {
         )
     }
 
+    /// Return `true` when shaders and clear ops must manually sRGB-encode linear values.
+    ///
+    /// Non-sRGB 8-bit unorm targets (such as WebGL2 `Rgba8Unorm` or linear `Bgra8Unorm`
+    /// swapchains without `SURFACE_VIEW_FORMATS`) store raw bytes directly while the
+    /// display compositor interprets them as sRGB.
+    pub const fn needs_srgb_encode(self) -> bool {
+        matches!(self, Self::Rgba8Unorm | Self::Bgra8Unorm)
+    }
+
     /// Return `true` if compressed.
     pub const fn is_compressed(self) -> bool {
         matches!(

@@ -98,12 +98,32 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> MaterialVsOut {
 "#;
 
 const MATERIAL_WGSL_FOOTER: &str = r#"
+fn mp_linear_to_srgb_channel(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.0031308) {
+        return 12.92 * x;
+    }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+fn mp_finalize_material_output(color: vec4<f32>) -> vec4<f32> {
+    if (viewport.params.w > 0.5) {
+        return vec4<f32>(
+            mp_linear_to_srgb_channel(color.r),
+            mp_linear_to_srgb_channel(color.g),
+            mp_linear_to_srgb_channel(color.b),
+            color.a,
+        );
+    }
+    return color;
+}
+
 @fragment
 fn fs_main(v: MaterialVsOut) -> @location(0) vec4<f32> {
     var input: MaterialInput;
     input.uv = v.uv;
     input.color = v.color;
-    return fs_material(input, mat_uniform);
+    return mp_finalize_material_output(fs_material(input, mat_uniform));
 }
 "#;
 

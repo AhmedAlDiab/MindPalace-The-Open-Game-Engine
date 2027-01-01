@@ -50,9 +50,30 @@ impl MaterialUniformGen {
             .map_err(|e| e.to_string())
         };
         let viewport = mk_buf(backend, "mp-mat-viewport")?;
-        let material = mk_buf(backend, "mp-mat-params")?;
-        let quad = mk_buf(backend, "mp-mat-quad")?;
-        let bind_group = make_uniform_bind_group(backend, bgl, viewport, material, quad)?;
+        let material = match mk_buf(backend, "mp-mat-params") {
+            Ok(b) => b,
+            Err(error) => {
+                backend.destroy_buffer(viewport);
+                return Err(error);
+            }
+        };
+        let quad = match mk_buf(backend, "mp-mat-quad") {
+            Ok(b) => b,
+            Err(error) => {
+                backend.destroy_buffer(material);
+                backend.destroy_buffer(viewport);
+                return Err(error);
+            }
+        };
+        let bind_group = match make_uniform_bind_group(backend, bgl, viewport, material, quad) {
+            Ok(bg) => bg,
+            Err(error) => {
+                backend.destroy_buffer(quad);
+                backend.destroy_buffer(material);
+                backend.destroy_buffer(viewport);
+                return Err(error);
+            }
+        };
         Ok(Self {
             viewport,
             material,
@@ -105,7 +126,14 @@ impl Material2dPipeline {
             core::mem::size_of::<MaterialUniform>() as u64,
             u64::from(backend.limits().min_uniform_buffer_offset_alignment),
         );
-        let current = MaterialUniformGen::new(backend, bgl, stride, 64)?;
+        let current = match MaterialUniformGen::new(backend, bgl, stride, 64) {
+            Ok(uniform_gen) => uniform_gen,
+            Err(error) => {
+                backend.destroy_pipeline(pipeline);
+                backend.destroy_bind_group_layout(bgl);
+                return Err(error);
+            }
+        };
         Ok(Self {
             source: user_src.to_owned(),
             pipeline,
@@ -157,7 +185,22 @@ impl Material2dPipeline {
         if self.next == 0 && !self.deferred_gens.is_empty() {
             self.flush_deferred(backend);
         }
-        let vp = ViewportUniform::new(canvas, camera);
+        if viewport.is_some_and(|r| {
+            !r.x.is_finite()
+                || !r.y.is_finite()
+                || !r.width.is_finite()
+                || !r.height.is_finite()
+                || r.width <= 0.0
+                || r.height <= 0.0
+        }) {
+            return;
+        }
+        let mut vp = ViewportUniform::new(canvas, camera);
+        vp.params[3] = if self.format.needs_srgb_encode() {
+            1.0
+        } else {
+            0.0
+        };
         let offset = match self.alloc_slot(backend) {
             Ok(offset) => offset,
             Err(error) => {
@@ -215,13 +258,20 @@ impl Material2dPipeline {
         self.flush_deferred(backend);
         let wrapped = validate_material_wgsl_async(backend, &self.source).await?;
         let (pipeline, bgl) = build_pipeline_async(backend, format, &wrapped).await?;
-        let bind_group = make_uniform_bind_group(
+        let bind_group = match make_uniform_bind_group(
             backend,
             bgl,
             self.current.viewport,
             self.current.material,
             self.current.quad,
-        )?;
+        ) {
+            Ok(bg) => bg,
+            Err(error) => {
+                backend.destroy_pipeline(pipeline);
+                backend.destroy_bind_group_layout(bgl);
+                return Err(error);
+            }
+        };
         backend.destroy_bind_group(self.current.bind_group);
         backend.destroy_pipeline(self.pipeline);
         backend.destroy_bind_group_layout(self.bgl);
@@ -417,7 +467,7 @@ async fn build_pipeline_async(
             &[
                 BindGroupLayoutEntryDesc {
                     binding: 0,
-                    visibility: ShaderStage::VERTEX,
+                    visibility: ShaderStage::VERTEX_FRAGMENT,
                     ty: BindingType::UniformBuffer {
                         has_dynamic_offset: true,
                         min_binding_size: core::mem::size_of::<ViewportUniform>() as u64,

@@ -207,8 +207,16 @@ pub const DEFAULT_SHADER: &str = DEFAULT_QUAD_SHADER;
 /// Fit a content rectangle with `content_aspect` (width / height) inside
 /// `(width, height)` and centre it. The result never exceeds the target.
 pub fn fit_viewport(width: u32, height: u32, content_aspect: f32) -> ViewportRect {
+    if width == 0 || height == 0 {
+        return ViewportRect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        };
+    }
     let width = width as f32;
-    let height = height.max(1) as f32;
+    let height = height as f32;
     let aspect = if content_aspect.is_finite() && content_aspect > 0.0 {
         content_aspect
     } else {

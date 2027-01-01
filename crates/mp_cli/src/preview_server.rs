@@ -15,7 +15,7 @@ use crate::CliError;
 #[path = "preview_server_http.rs"]
 mod http;
 
-use self::http::{content_type, sanitize_rel_path, write_status};
+use self::http::{content_type, sanitize_rel_path, write_method_not_allowed, write_status};
 
 /// Default port for `mp preview --lan` / `--port`.
 pub(crate) const DEFAULT_PORT: u16 = 8080;
@@ -91,25 +91,41 @@ pub(crate) fn format_urls(addr: SocketAddr, lan: bool, lan_ip: Option<Ipv4Addr>)
     PreviewUrls { local_url, lan_url }
 }
 
-fn resolve_web_root(path: &Path) -> Result<PathBuf, CliError> {
-    if path.join("index.html").is_file() {
-        return path
-            .canonicalize()
-            .map_err(|e| CliError::asset(format!("could not resolve {}: {e}", path.display())));
+fn resolve_web_root_path(path: &Path) -> Result<PathBuf, CliError> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| CliError::asset(format!("could not resolve cwd: {e}")))?
+            .join(path)
+    };
+    if abs.join("index.html").is_file() {
+        abs.canonicalize()
+            .map_err(|e| CliError::asset(format!("could not resolve {}: {e}", abs.display())))?;
+        return Ok(abs);
     }
-    let dist_web = path.join("dist").join("web");
+    let dist_web = abs.join("dist").join("web");
     if dist_web.join("index.html").is_file() {
-        return dist_web.canonicalize().map_err(|e| {
+        dist_web.canonicalize().map_err(|e| {
             CliError::asset(format!("could not resolve {}: {e}", dist_web.display()))
-        });
+        })?;
+        return Ok(dist_web);
     }
-    if let Some(custom) = resolve_last_web_out(path) {
+    if let Some(custom) = resolve_last_web_out(&abs) {
         return Ok(custom);
     }
     Err(CliError::asset(format!(
         "no web bundle found at {} (expected index.html, dist/web/index.html, or .mp/last-web-out; run `mp build web` first)",
         path.display()
     )))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn resolve_web_root(path: &Path) -> Result<PathBuf, CliError> {
+    let resolved = resolve_web_root_path(path)?;
+    resolved
+        .canonicalize()
+        .map_err(|e| CliError::asset(format!("could not resolve {}: {e}", resolved.display())))
 }
 
 fn resolve_last_web_out(project_dir: &Path) -> Option<PathBuf> {
@@ -170,7 +186,7 @@ fn handle_client(root: &Path, mut stream: TcpStream) {
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
     if method != "GET" && method != "HEAD" {
-        write_status(&mut stream, "405 Method Not Allowed");
+        write_method_not_allowed(&mut stream);
         return;
     }
     let Some(rel) = sanitize_rel_path(target) else {
@@ -197,7 +213,7 @@ fn handle_client(root: &Path, mut stream: TcpStream) {
     let mime = content_type(&canonical);
     let _ = write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nCache-Control: no-store, no-cache, must-revalidate\r\nPragma: no-cache\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         bytes.len()
     );
     if method == "GET" {
@@ -243,7 +259,7 @@ pub(crate) fn serve_web_dir(
     lan: bool,
     bind: Option<IpAddr>,
 ) -> Result<u8, CliError> {
-    let root = Arc::new(resolve_web_root(path)?);
+    let root = Arc::new(resolve_web_root_path(path)?);
     let active = Arc::new(AtomicUsize::new(0));
     let config = PreviewBindConfig { port, lan, bind };
     let listener = TcpListener::bind(config.bind_addr())
@@ -264,3 +280,7 @@ pub(crate) fn serve_web_dir(
 #[cfg(test)]
 #[path = "preview_server_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "preview_server_freshness_tests.rs"]
+mod freshness_tests;

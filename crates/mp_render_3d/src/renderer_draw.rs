@@ -161,7 +161,12 @@ impl Renderer3D {
         let aspect = viewport
             .map(|v| v.width / v.height.max(1.0))
             .unwrap_or(w as f32 / h as f32);
-        let scene_uniform = SceneUniform::new(camera, aspect, light);
+        let mut scene_uniform = SceneUniform::new(camera, aspect, light);
+        scene_uniform.light_dir[3] = if self.format.needs_srgb_encode() {
+            1.0
+        } else {
+            0.0
+        };
         let scene_offset = u64::from(self.alloc_uniform_slot(backend)) * self.scene_stride;
         let sb = bytemuck::bytes_of(&scene_uniform);
         cmd.upload_buffer(self.scene_buffer, scene_offset, sb);

@@ -179,15 +179,27 @@ impl RevealMaskPass {
         if self.width == width && self.height == height {
             return;
         }
-        let next_rt = create_mask_rt(backend, width, height).expect("reveal mask resize");
-        let next_bg = make_bg(
+        let next_rt = match create_mask_rt(backend, width, height) {
+            Ok(rt) => rt,
+            Err(error) => {
+                log::error!("reveal mask resize failed: {error}");
+                return;
+            }
+        };
+        let next_bg = match make_bg(
             backend,
             self.composite_bgl,
             self.fog_buffer,
             next_rt.color_texture,
             self.sampler,
-        )
-        .expect("reveal bg resize");
+        ) {
+            Ok(bg) => bg,
+            Err(error) => {
+                backend.destroy_render_target(next_rt.id);
+                log::error!("reveal bg resize failed: {error}");
+                return;
+            }
+        };
         backend.destroy_bind_group(self.composite_bg);
         backend.destroy_render_target(self.mask_target.id);
         self.mask_target = next_rt;

@@ -257,15 +257,24 @@ impl PolygonPipeline {
         stencil_texture: Option<TextureId>,
         stencil_ref: u32,
     ) {
-        if batch.is_empty() {
-            return;
-        }
         if self.v_offset == 0
             && self.i_offset == 0
             && self.viewport_next == 0
             && (!self.deferred_buffers.is_empty() || !self.deferred_bind_groups.is_empty())
         {
             self.flush_deferred(backend);
+        }
+        if batch.is_empty()
+            || viewport.is_some_and(|r| {
+                !r.x.is_finite()
+                    || !r.y.is_finite()
+                    || !r.width.is_finite()
+                    || !r.height.is_finite()
+                    || r.width <= 0.0
+                    || r.height <= 0.0
+            })
+        {
+            return;
         }
         let eff_mask = if stencil_texture.is_some() {
             mask

@@ -187,7 +187,7 @@ pub(crate) fn finish_web_app_init(app: &mut GameApp) -> Result<(), WebError> {
 
 #[cfg(test)]
 #[path = "host_loop_test_support.rs"]
-mod test_support;
+pub(crate) mod test_support;
 
 #[cfg(test)]
 #[path = "host_loop_tests.rs"]

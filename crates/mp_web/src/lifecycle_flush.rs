@@ -1,6 +1,6 @@
 //! RAII browser visibilitychange/pagehide/beforeunload storage flush listeners.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use mp_runtime::GameApp;
@@ -9,7 +9,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Event, Window};
 
 use crate::error::WebError;
-use crate::host_storage;
+use crate::lifecycle_flush_core::{LifecycleEventKind, LifecycleFlushCore};
 use crate::platform::BrowserPlatform;
 
 type EventClosure = Closure<dyn FnMut(Event)>;
@@ -25,8 +25,7 @@ pub(crate) struct LifecycleFlushListeners {
     window: Window,
     document: Option<Document>,
     listeners: Vec<(&'static str, FlushTarget, EventClosure)>,
-    pending_hidden: Rc<Cell<bool>>,
-    pending_unload: Rc<Cell<bool>>,
+    core: LifecycleFlushCore,
 }
 
 impl LifecycleFlushListeners {
@@ -36,85 +35,58 @@ impl LifecycleFlushListeners {
         platform: BrowserPlatform,
     ) -> Result<Self, WebError> {
         let document = window.document();
-        let pending_hidden = Rc::new(Cell::new(false));
-        let pending_unload = Rc::new(Cell::new(false));
+        let core = LifecycleFlushCore::new();
         let mut guard = Self {
             window: window.clone(),
             document: document.clone(),
             listeners: Vec::with_capacity(3),
-            pending_hidden: Rc::clone(&pending_hidden),
-            pending_unload: Rc::clone(&pending_unload),
+            core: core.clone(),
         };
         if let Some(doc) = document {
             let app_ref = Rc::clone(&app);
             let plat = platform.clone();
-            let flag = Rc::clone(&pending_hidden);
+            let flush_core = core.clone();
             let cb = Closure::wrap(Box::new(move |_event: Event| {
-                if !doc.hidden() {
-                    return;
-                }
-                if let Ok(mut app_mut) = app_ref.try_borrow_mut() {
-                    let _ = host_storage::flush_storage_hidden(&mut app_mut, &plat);
-                } else {
-                    flag.set(true);
-                }
+                flush_core.handle_event(
+                    LifecycleEventKind::VisibilityChange {
+                        hidden: doc.hidden(),
+                    },
+                    &app_ref,
+                    &plat,
+                );
             }) as Box<dyn FnMut(Event)>);
             guard.listen(FlushTarget::Document, "visibilitychange", cb)?;
         }
         {
             let app_ref = Rc::clone(&app);
             let plat = platform.clone();
-            let hidden_flag = Rc::clone(&pending_hidden);
-            let unload_flag = Rc::clone(&pending_unload);
+            let flush_core = core.clone();
             let cb = Closure::wrap(Box::new(move |event: Event| {
                 let persisted = js_sys::Reflect::get(&event, &JsValue::from_str("persisted"))
                     .ok()
                     .and_then(|value| value.as_bool())
                     .unwrap_or(false);
-                if let Ok(mut app_mut) = app_ref.try_borrow_mut() {
-                    let _ = if persisted {
-                        host_storage::flush_storage_hidden(&mut app_mut, &plat)
-                    } else {
-                        host_storage::flush_storage_unload(&mut app_mut, &plat)
-                    };
-                } else if persisted {
-                    hidden_flag.set(true);
-                } else {
-                    unload_flag.set(true);
-                }
+                flush_core.handle_event(
+                    LifecycleEventKind::PageHide { persisted },
+                    &app_ref,
+                    &plat,
+                );
             }) as Box<dyn FnMut(Event)>);
             guard.listen(FlushTarget::Window, "pagehide", cb)?;
         }
         {
             let app_ref = app;
             let plat = platform;
-            let unload_flag = pending_unload;
             let cb = Closure::wrap(Box::new(move |_event: Event| {
-                if let Ok(mut app_mut) = app_ref.try_borrow_mut() {
-                    let _ = host_storage::flush_storage_unload(&mut app_mut, &plat);
-                } else {
-                    unload_flag.set(true);
-                }
+                core.handle_event(LifecycleEventKind::BeforeUnload, &app_ref, &plat);
             }) as Box<dyn FnMut(Event)>);
             guard.listen(FlushTarget::Window, "beforeunload", cb)?;
         }
         Ok(guard)
     }
 
-    pub(crate) fn drain_deferred(
-        &self,
-        app: &mut GameApp,
-        platform: &BrowserPlatform,
-    ) -> Result<(), WebError> {
-        let unload = self.pending_unload.replace(false);
-        let hidden = self.pending_hidden.replace(false);
-        if unload {
-            host_storage::flush_storage_unload(app, platform)
-        } else if hidden {
-            host_storage::flush_storage_hidden(app, platform)
-        } else {
-            Ok(())
-        }
+    pub(crate) fn drain_deferred(&self, app: &mut GameApp, platform: &BrowserPlatform) {
+        let _ = self.core.drain_deferred(app, platform);
     }
 
     fn listen(

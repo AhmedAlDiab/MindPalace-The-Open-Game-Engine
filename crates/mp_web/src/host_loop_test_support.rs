@@ -15,7 +15,7 @@ use crate::bundle::BundleManifest;
 use crate::host_storage::{WebStoragePort, execute_browser_storage_request};
 
 #[derive(Clone, Default)]
-pub(super) struct MockBrowserBacking {
+pub(crate) struct MockBrowserBacking {
     values: Arc<Mutex<BTreeMap<String, String>>>,
     flushes: Arc<Mutex<u32>>,
 }
@@ -28,7 +28,7 @@ impl MockBrowserBacking {
             .insert(key.to_owned(), value.to_owned());
     }
 
-    pub(super) fn flush_count(&self) -> u32 {
+    pub(crate) fn flush_count(&self) -> u32 {
         *self.flushes.lock().unwrap()
     }
 }
@@ -66,15 +66,15 @@ impl BrowserStorageBacking for MockBrowserBacking {
     }
 }
 
-pub(super) struct MockStoragePort {
-    pub(super) namespace: String,
-    pub(super) probe: Result<bool, StorageError>,
-    pub(super) backing: MockBrowserBacking,
+pub(crate) struct MockStoragePort {
+    pub(crate) namespace: String,
+    pub(crate) probe: Result<bool, StorageError>,
+    pub(crate) backing: MockBrowserBacking,
     events: Mutex<VecDeque<PlatformEvent>>,
 }
 
 impl MockStoragePort {
-    pub(super) fn new(
+    pub(crate) fn new(
         namespace: &str,
         probe: Result<bool, StorageError>,
         backing: MockBrowserBacking,
@@ -136,11 +136,11 @@ impl WebStoragePort for MockStoragePort {
     }
 }
 
-pub(super) fn test_scene() -> Scene {
+pub(crate) fn test_scene() -> Scene {
     serde_json::from_str(r#"{"name":"hybrid","canvas":{"width":64,"height":64}}"#).unwrap()
 }
 
-pub(super) fn test_manifest(scripting: bool) -> BundleManifest {
+pub(crate) fn test_manifest(scripting: bool) -> BundleManifest {
     let mut assets = vec!["scenes/main.scene.json".to_owned()];
     if scripting {
         assets.push("scripts/main.luau".to_owned());
@@ -162,6 +162,6 @@ pub(super) fn test_manifest(scripting: bool) -> BundleManifest {
     }
 }
 
-pub(super) fn empty_source() -> Arc<dyn AssetSource> {
+pub(crate) fn empty_source() -> Arc<dyn AssetSource> {
     Arc::new(MemoryAssetSource::new(64 * 1024, 16))
 }

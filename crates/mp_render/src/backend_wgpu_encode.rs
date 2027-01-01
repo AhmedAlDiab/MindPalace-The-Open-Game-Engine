@@ -5,18 +5,18 @@ use crate::backend_wgpu::WgpuStore;
 use crate::backend_wgpu_convert as conv;
 use crate::command_list::{CommandList, DrawCmd, RecordedPass};
 use crate::handles::{RenderTargetId, RenderTargetRef};
-use crate::types::PipelineDesc;
+use crate::types::{PipelineDesc, TextureFormat};
 
 fn resolve_color_view<'a>(
     store: &'a WgpuStore,
-    surface_view: Option<&'a wgpu::TextureView>,
+    surface_view: Option<(&'a wgpu::TextureView, TextureFormat)>,
     capture_surface_target: Option<RenderTargetId>,
     target: RenderTargetRef,
-) -> Result<&'a wgpu::TextureView, RenderError> {
+) -> Result<(&'a wgpu::TextureView, TextureFormat), RenderError> {
     match target {
         RenderTargetRef::Surface => {
-            if let Some(view) = surface_view {
-                Ok(view)
+            if let Some((view, format)) = surface_view {
+                Ok((view, format))
             } else if let Some(rt_id) = capture_surface_target.or(store.surface_target) {
                 let entry = store
                     .targets
@@ -26,7 +26,7 @@ fn resolve_color_view<'a>(
                 store
                     .textures
                     .get(ct.arena(), ct.index(), ct.generation())
-                    .map(|t| &t.view)
+                    .map(|t| (&t.view, entry.info.color_format))
                     .ok_or_else(|| RenderError::Readback("surface color texture missing".into()))
             } else {
                 Err(RenderError::Readback("no active surface target".into()))
@@ -41,7 +41,7 @@ fn resolve_color_view<'a>(
             store
                 .textures
                 .get(ct.arena(), ct.index(), ct.generation())
-                .map(|t| &t.view)
+                .map(|t| (&t.view, entry.info.color_format))
                 .ok_or_else(|| RenderError::Readback("offscreen color texture missing".into()))
         }
     }
@@ -50,7 +50,7 @@ fn resolve_color_view<'a>(
 pub(crate) fn encode_pass(
     store: &WgpuStore,
     encoder: &mut wgpu::CommandEncoder,
-    surface_view: Option<&wgpu::TextureView>,
+    surface_view: Option<(&wgpu::TextureView, TextureFormat)>,
     capture_surface_target: Option<RenderTargetId>,
     list: &CommandList,
     pass_index: usize,
@@ -58,15 +58,12 @@ pub(crate) fn encode_pass(
 ) -> Result<(), RenderError> {
     let color_attachment = match recorded.desc.color {
         Some(color) => {
-            let color_view =
+            let (color_view, color_format) =
                 resolve_color_view(store, surface_view, capture_surface_target, color.target)?;
             let resolve_view = match color.resolve_target {
-                Some(rt) => Some(resolve_color_view(
-                    store,
-                    surface_view,
-                    capture_surface_target,
-                    rt,
-                )?),
+                Some(rt) => {
+                    Some(resolve_color_view(store, surface_view, capture_surface_target, rt)?.0)
+                }
                 None => None,
             };
             Some(wgpu::RenderPassColorAttachment {
@@ -74,7 +71,7 @@ pub(crate) fn encode_pass(
                 depth_slice: None,
                 resolve_target: resolve_view,
                 ops: wgpu::Operations {
-                    load: conv::to_wgpu_load_color(color.load),
+                    load: conv::to_wgpu_load_color_for_format(color.load, color_format),
                     store: conv::to_wgpu_store(color.store),
                 },
             })

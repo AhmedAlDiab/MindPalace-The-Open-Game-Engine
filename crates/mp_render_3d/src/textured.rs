@@ -176,6 +176,26 @@ fn safe_normalize(v: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0, 1.0, 0.0);
 }
 
+fn linear_to_srgb_channel(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.0031308) {
+        return 12.92 * x;
+    }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+fn finalize_output(color: vec4<f32>, encode_srgb: f32) -> vec4<f32> {
+    if (encode_srgb > 0.5) {
+        return vec4<f32>(
+            linear_to_srgb_channel(color.r),
+            linear_to_srgb_channel(color.g),
+            linear_to_srgb_channel(color.b),
+            color.a,
+        );
+    }
+    return color;
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let texel = textureSample(base_tex, base_sampler, in.uv);
@@ -193,6 +213,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let lit = base * scene.ambient.rgb
         + base * scene.light_color.rgb * diffuse
         + scene.light_color.rgb * spec;
-    return vec4<f32>(lit, tint.a);
+    return finalize_output(vec4<f32>(lit, tint.a), scene.light_dir.w);
 }
 "#;

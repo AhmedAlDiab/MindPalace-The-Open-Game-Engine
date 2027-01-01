@@ -133,14 +133,23 @@ pub(crate) fn pump_storage_turn(
     Ok(())
 }
 
+pub(crate) fn warn_storage(message: &str) {
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    web_sys::console::warn_1(&wasm_bindgen::JsValue::from_str(message));
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    eprintln!("{message}");
+}
+
 /// Flush on hide/bfcache without discarding unread replies or forging `Flushed`.
 pub(crate) fn flush_storage_hidden(
     app: &mut GameApp,
     port: &impl WebStoragePort,
 ) -> Result<(), WebError> {
     pump_storage_turn(app, port)?;
-    if matches!(port.storage_probe(), Ok(true)) {
-        let _ = port.sync_flush_storage();
+    if matches!(port.storage_probe(), Ok(true))
+        && let Err(err) = port.sync_flush_storage()
+    {
+        warn_storage(&format!("browser storage sync flush failed: {err}"));
     }
     Ok(())
 }
@@ -157,7 +166,9 @@ pub(crate) fn flush_storage_unload(
         pump_storage_turn(app, port)?;
         let _ = app.take_storage_reply_batch();
         pump_storage_turn(app, port)?;
-        let _ = port.sync_flush_storage();
+        if let Err(err) = port.sync_flush_storage() {
+            warn_storage(&format!("browser storage sync flush failed: {err}"));
+        }
         Ok(())
     } else {
         pump_storage_turn(app, port)

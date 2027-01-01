@@ -98,13 +98,23 @@ pub(crate) async fn load_uploads(
             })
     });
     if !unchanged {
+        let mut applied_slots: Vec<u32> = Vec::with_capacity(staged.len());
         for (&slot, binding) in &staged {
             if let Err(error) = renderer.register_texture_at(backend, slot, binding.texture.id) {
+                for prev_slot in applied_slots {
+                    if let Some(prev_entry) = previous.and_then(|old| old.get(&prev_slot)) {
+                        let _ =
+                            renderer.register_texture_at(backend, prev_slot, prev_entry.texture.id);
+                    } else {
+                        renderer.remove_texture(backend, prev_slot);
+                    }
+                }
                 cleanup_staged(staged, newly_uploaded, backend);
                 return Err(WebError::new(format!(
                     "texture slot {slot} bind group failed: {error}"
                 )));
             }
+            applied_slots.push(slot);
         }
         renderer.retain_texture_slots(backend, |slot| staged.contains_key(&slot));
     }

@@ -186,7 +186,7 @@ impl WgpuBackend {
     pub(crate) fn encode_command_list(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        surface_view: Option<&wgpu::TextureView>,
+        surface_view: Option<(&wgpu::TextureView, TextureFormat)>,
         list: &CommandList,
     ) -> Result<(), RenderError> {
         let store = self.lock();
@@ -230,6 +230,7 @@ impl WgpuBackend {
         &mut self,
         list: &CommandList,
         surface_view: &wgpu::TextureView,
+        surface_format: TextureFormat,
     ) -> Result<(), RenderError> {
         let mut encoder = self
             .gpu
@@ -237,7 +238,7 @@ impl WgpuBackend {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("mp-backend-encoder"),
             });
-        self.encode_command_list(&mut encoder, Some(surface_view), list)?;
+        self.encode_command_list(&mut encoder, Some((surface_view, surface_format)), list)?;
         self.gpu.queue.submit(Some(encoder.finish()));
         if let Err(error) = self.gpu.device.poll(wgpu::PollType::Poll) {
             log::warn!("wgpu poll failed: {error}");

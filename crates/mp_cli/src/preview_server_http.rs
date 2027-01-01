@@ -7,7 +7,14 @@ use std::path::{Component, Path, PathBuf};
 pub(super) fn write_status(stream: &mut TcpStream, status: &str) {
     let _ = write!(
         stream,
-        "HTTP/1.1 {status}\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 {status}\r\nCache-Control: no-store, no-cache, must-revalidate\r\nPragma: no-cache\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+}
+
+pub(super) fn write_method_not_allowed(stream: &mut TcpStream) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nCache-Control: no-store, no-cache, must-revalidate\r\nPragma: no-cache\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
 }
 
@@ -74,8 +81,11 @@ pub(super) fn content_type(path: &Path) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         Some("png") => "image/png",
         Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
         Some("wav") => "audio/wav",
         Some("ogg") => "audio/ogg",
+        Some("mp3") => "audio/mpeg",
+        Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
 }

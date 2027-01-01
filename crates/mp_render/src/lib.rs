@@ -727,12 +727,8 @@ impl RenderManager {
         });
         self.frame_cmd.reset();
         if clear_first {
-            let clear = if format.is_srgb() {
-                self.clear_color
-            } else {
-                encode_clear_color_srgb(self.clear_color)
-            };
-            self.frame_cmd.clear_color(RenderTargetRef::Surface, clear);
+            self.frame_cmd
+                .clear_color(RenderTargetRef::Surface, self.clear_color);
         }
         record(
             backend,
@@ -745,7 +741,7 @@ impl RenderManager {
         if gpu.is_lost() {
             return FrameStatus::DeviceLost;
         }
-        if let Err(error) = backend.submit_with_surface(&self.frame_cmd, &view) {
+        if let Err(error) = backend.submit_with_surface(&self.frame_cmd, &view, format) {
             log::error!("surface command list submit failed: {error}");
             return FrameStatus::Skipped;
         }
@@ -817,11 +813,12 @@ impl RenderManager {
                 return FrameStatus::Skipped;
             }
         };
+        let format = backend_wgpu_convert::from_wgpu_format(surface_state.view_format);
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(surface_state.view_format),
             ..Default::default()
         });
-        if let Err(error) = backend.submit_with_surface(list, &view) {
+        if let Err(error) = backend.submit_with_surface(list, &view, format) {
             log::error!("command list submission failed: {error}");
             return FrameStatus::Skipped;
         }
@@ -966,27 +963,7 @@ pub(crate) fn resolve_surface_view_format(
     }
 }
 
-/// Apply the exact IEC 61966-2-1 linear-to-sRGB transfer to one channel in `[0, 1]`.
-pub(crate) fn linear_to_srgb_channel(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 {
-        12.92 * c
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
-
-/// Encode a linear clear color as sRGB when clearing a non-sRGB swapchain view.
-fn encode_clear_color_srgb(color: Color) -> Color {
-    Color::new(
-        linear_to_srgb_channel(color.r),
-        linear_to_srgb_channel(color.g),
-        linear_to_srgb_channel(color.b),
-        color.a,
-    )
-}
-
-fn choose_format(
+pub(crate) fn choose_format(
     capabilities: &wgpu::SurfaceCapabilities,
     current: Option<wgpu::TextureFormat>,
 ) -> Option<wgpu::TextureFormat> {
@@ -1198,6 +1175,7 @@ pub mod backend_wgpu;
 mod backend_wgpu_async;
 mod backend_wgpu_convert;
 mod backend_wgpu_encode;
+pub mod color_space;
 pub mod command_list;
 pub mod handles;
 pub mod render_graph;
@@ -1210,6 +1188,11 @@ pub use backend_headless::{
     RecordedPassTrace, RecordedUpload,
 };
 pub use backend_wgpu::WgpuBackend;
+pub use color_space::{
+    clear_color_for_format, color_from_linear_rgba, color_from_srgb_u8, display_srgb8_from_linear,
+    linear_to_srgb_channel, linear_to_srgb_rgba, srgb_to_linear_channel, srgb_to_linear_rgba,
+    to_wgpu_color_for_format,
+};
 pub use command_list::{
     BufferUpload, CommandList, DrawCmd, MAX_DYNAMIC_OFFSETS, PassRecorder, RecordedPass,
 };

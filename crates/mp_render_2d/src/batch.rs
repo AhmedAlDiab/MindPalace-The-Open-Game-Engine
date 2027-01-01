@@ -53,6 +53,7 @@ impl QuadBatch {
     /// Clear all stored entries.
     pub fn clear(&mut self) {
         self.instances.clear();
+        self.ranges.clear();
         self.dirty = true;
     }
 

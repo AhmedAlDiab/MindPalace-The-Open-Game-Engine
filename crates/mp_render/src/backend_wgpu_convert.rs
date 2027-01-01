@@ -269,10 +269,13 @@ pub(crate) fn to_wgpu_index_format(format: IndexFormat) -> wgpu::IndexFormat {
     }
 }
 
-pub(crate) fn to_wgpu_load_color(op: LoadOp<Color>) -> wgpu::LoadOp<wgpu::Color> {
+pub(crate) fn to_wgpu_load_color_for_format(
+    op: LoadOp<Color>,
+    format: TextureFormat,
+) -> wgpu::LoadOp<wgpu::Color> {
     match op {
         LoadOp::Load => wgpu::LoadOp::Load,
-        LoadOp::Clear(color) => wgpu::LoadOp::Clear(crate::to_wgpu_color(color)),
+        LoadOp::Clear(color) => wgpu::LoadOp::Clear(crate::to_wgpu_color_for_format(color, format)),
     }
 }
 

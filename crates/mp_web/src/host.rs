@@ -121,7 +121,7 @@ pub(crate) async fn run(
         }
         {
             let mut app_ref = app.borrow_mut();
-            flush_listeners.drain_deferred(&mut app_ref, &platform)?;
+            flush_listeners.drain_deferred(&mut app_ref, &platform);
             crate::portal_bridge::sync_portal_visibility(
                 &window,
                 &mut app_ref,
@@ -195,7 +195,7 @@ pub(crate) async fn run(
             presented_frames = presented_frames.saturating_add(1);
             dom::mark_ready(&canvas, render.active_backend(), presented_frames);
         }
-        flush_listeners.drain_deferred(&mut app.borrow_mut(), &platform)?;
+        flush_listeners.drain_deferred(&mut app.borrow_mut(), &platform);
     }
 }
 

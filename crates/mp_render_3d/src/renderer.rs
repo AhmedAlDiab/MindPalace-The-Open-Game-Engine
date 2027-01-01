@@ -736,11 +736,13 @@ impl Renderer3D {
         let slot = self.alloc_uniform_slot(backend);
         let scene_offset = u64::from(slot) * self.scene_stride;
         let object_offset = u64::from(slot) * self.object_stride;
-        cmd.upload_buffer(
-            self.scene_buffer,
-            scene_offset,
-            bytemuck::bytes_of(&self.scene),
-        );
+        let mut scene = self.scene;
+        scene.light_dir[3] = if self.format.needs_srgb_encode() {
+            1.0
+        } else {
+            0.0
+        };
+        cmd.upload_buffer(self.scene_buffer, scene_offset, bytemuck::bytes_of(&scene));
         cmd.upload_buffer(
             self.object_buffer,
             object_offset,

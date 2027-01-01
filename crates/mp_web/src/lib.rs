@@ -31,6 +31,8 @@ mod input_core;
 #[allow(dead_code)]
 mod keyboard_core;
 #[allow(dead_code)]
+mod lifecycle_flush_core;
+#[allow(dead_code)]
 mod pointer_lock_core;
 pub mod portal_bridge;
 #[allow(dead_code)]

@@ -257,6 +257,11 @@ impl RenderHost {
         self.render_stage_format = self.render_stage.as_ref().map(|_| self.format);
         self.textures = res.textures;
         self.error_scope = res.error_scope;
+        self.quads.clear();
+        self.batch.clear();
+        self.ui_base.clear();
+        self.ui_scroll.clear();
+        self.ui_overlay.clear();
         Ok(())
     }
 
@@ -274,6 +279,7 @@ impl RenderHost {
         let viewport =
             target.map(|(w, h)| fit_viewport(w, h, canvas.0 as f32 / canvas.1.max(1) as f32));
         self.manager.set_clear_color(app.clear_color());
+        self.quads.clear();
         app.quads_into(&mut self.quads);
         self.batch.clear();
         self.batch.extend(self.quads.iter().copied());

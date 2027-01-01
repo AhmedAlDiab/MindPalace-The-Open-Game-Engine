@@ -49,7 +49,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let shadow = select(1.0, raw_shadow, material.params.w > 0.5);
     if (material.params.z > 0.0 && tint.a < material.params.z) { discard; }
     let lit = eval_lighting(in.world_pos, n, safe_normalize(v_vec), tint.rgb, material.params.x, material.params.y, shadow);
-    return vec4<f32>(lit, tint.a);
+    return finalize_3d_output(vec4<f32>(lit, tint.a), scene.light_dir.w);
 }
 "#;
 
@@ -99,7 +99,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let shadow = select(1.0, raw_shadow, material.params.w > 0.5);
     if (material.params.z > 0.0 && tint.a < material.params.z) { discard; }
     let lit = eval_lighting(in.world_pos, n, safe_normalize(v_vec), tint.rgb, material.params.x, material.params.y, shadow);
-    return vec4<f32>(lit, tint.a);
+    return finalize_3d_output(vec4<f32>(lit, tint.a), scene.light_dir.w);
 }
 "#;
 
@@ -184,7 +184,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let shadow = select(1.0, raw_shadow, material.params.w > 0.5);
     if (material.params.z > 0.0 && tint.a < material.params.z) { discard; }
     let lit = eval_lighting(in.world_pos, n, safe_normalize(v_vec), tint.rgb, material.params.x, material.params.y, shadow);
-    return vec4<f32>(lit, tint.a);
+    return finalize_3d_output(vec4<f32>(lit, tint.a), scene.light_dir.w);
 }
 "#;
 

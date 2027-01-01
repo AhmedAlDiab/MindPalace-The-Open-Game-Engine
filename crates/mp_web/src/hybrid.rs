@@ -183,7 +183,7 @@ where
         }
         {
             let mut app_ref = app.borrow_mut();
-            flush_listeners.drain_deferred(&mut app_ref, &platform)?;
+            flush_listeners.drain_deferred(&mut app_ref, &platform);
             portal_bridge::sync_portal_visibility(&window, &mut app_ref, &mut portal_lifecycle);
             if window.document().is_some_and(|doc| doc.hidden()) {
                 input_state.borrow_mut().look.on_blur_or_hidden();
@@ -256,6 +256,6 @@ where
             presented_frames = presented_frames.saturating_add(1);
             dom::mark_ready(&canvas, render.active_backend(), presented_frames);
         }
-        flush_listeners.drain_deferred(&mut app.borrow_mut(), &platform)?;
+        flush_listeners.drain_deferred(&mut app.borrow_mut(), &platform);
     }
 }

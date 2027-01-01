@@ -48,6 +48,22 @@ fn cofactor_normal(c0: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>, n: vec3<f32>) ->
     if (abs(det) > 1e-8) { return raw * (1.0 / det); }
     return raw;
 }
+fn linear_to_srgb_channel(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.0031308) { return 12.92 * x; }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+fn finalize_3d_output(color: vec4<f32>, encode_srgb: f32) -> vec4<f32> {
+    if (encode_srgb > 0.5) {
+        return vec4<f32>(
+            linear_to_srgb_channel(color.r),
+            linear_to_srgb_channel(color.g),
+            linear_to_srgb_channel(color.b),
+            color.a,
+        );
+    }
+    return color;
+}
 "#;
 
 /// Core shadows WGSL constant.

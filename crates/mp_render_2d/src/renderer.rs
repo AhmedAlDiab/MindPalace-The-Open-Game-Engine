@@ -293,7 +293,7 @@ impl Renderer2D {
             return false;
         }
         if let Some(old) = self.slots.remove(&slot) {
-            backend.destroy_bind_group(old.bind_group);
+            self.retire_bind_group(backend, old.bind_group);
             true
         } else {
             false
@@ -306,10 +306,16 @@ impl Renderer2D {
         backend: &mut dyn GpuBackend,
         mut keep: F,
     ) {
+        let defer = self.instance_next > 0 || self.viewport_next > 0;
+        let deferred = &mut self.deferred_bind_groups;
         self.slots.retain(|&slot, entry| {
             let retain = slot == 0 || keep(slot);
             if !retain {
-                backend.destroy_bind_group(entry.bind_group);
+                if defer {
+                    deferred.push(entry.bind_group);
+                } else {
+                    backend.destroy_bind_group(entry.bind_group);
+                }
             }
             retain
         });
@@ -486,18 +492,32 @@ impl Renderer2D {
         scissor: Option<ScissorRect>,
         first_instance: u32,
     ) {
-        if batch.is_empty() || scissor.is_some_and(|rect| rect.width == 0 || rect.height == 0) {
-            return;
-        }
         if self.instance_next == 0
             && self.viewport_next == 0
             && (!self.deferred_buffers.is_empty() || !self.deferred_bind_groups.is_empty())
         {
             self.flush_deferred(backend);
         }
+        if batch.is_empty()
+            || scissor.is_some_and(|rect| rect.width == 0 || rect.height == 0)
+            || viewport.is_some_and(|rect| {
+                !rect.x.is_finite()
+                    || !rect.y.is_finite()
+                    || !rect.width.is_finite()
+                    || !rect.height.is_finite()
+                    || rect.width <= 0.0
+                    || rect.height <= 0.0
+            })
+        {
+            return;
+        }
 
         let mut uniform = ViewportUniform::new(canvas, camera);
-        uniform.params[3] = if self.format.is_srgb() { 0.0 } else { 1.0 };
+        uniform.params[3] = if self.format.needs_srgb_encode() {
+            1.0
+        } else {
+            0.0
+        };
         let viewport_offset = match self.alloc_viewport(backend) {
             Ok(offset) => offset,
             Err(error) => {
