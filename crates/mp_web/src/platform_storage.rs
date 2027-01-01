@@ -1,74 +1,124 @@
-//! Browser `localStorage` storage service and storage reply encoding.
+//! Reacquired localStorage handles over the portable bounded storage core.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use mp_platform::storage::{StorageReply, from_hex, to_hex, validate_key};
+use mp_platform::storage::browser::{
+    BrowserStorage, BrowserStorageBacking, classify_browser_storage_error, encode_storage_reply,
+};
+use mp_platform::storage::{StorageError, StorageReply, SyncStorage, validate_key};
 use mp_platform::{PlatformEvent, StorageService};
 
 use crate::platform::BrowserPlatform;
 
-const PREFIX: &str = "mp_web";
+/// No JS handles cross service trait boundaries or survive an operation.
+struct LocalStorageBacking;
 
-impl BrowserPlatform {
-    fn prefix(&self) -> String {
-        format!("{PREFIX}:{}:", self.namespace())
+impl BrowserStorageBacking for LocalStorageBacking {
+    fn length(&self) -> Result<u32, StorageError> {
+        local_storage()?.length().map_err(js_storage_error)
     }
 
-    fn storage_key(&self, key: &str) -> String {
-        format!("{}{key}", self.prefix())
+    fn key(&self, index: u32) -> Result<Option<String>, StorageError> {
+        local_storage()?.key(index).map_err(js_storage_error)
+    }
+
+    fn get_item(&self, key: &str) -> Result<Option<String>, StorageError> {
+        local_storage()?.get_item(key).map_err(js_storage_error)
+    }
+
+    fn set_item(&self, key: &str, value: &str) -> Result<(), StorageError> {
+        local_storage()?
+            .set_item(key, value)
+            .map_err(js_storage_error)
+    }
+
+    fn remove_item(&self, key: &str) -> Result<(), StorageError> {
+        local_storage()?.remove_item(key).map_err(js_storage_error)
+    }
+}
+
+/// Inspect only accessor availability; namespace validation belongs to hydration.
+pub(crate) fn probe_storage() -> Result<bool, StorageError> {
+    match local_storage() {
+        Ok(_) => Ok(true),
+        Err(StorageError::Unsupported) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn local_storage() -> Result<web_sys::Storage, StorageError> {
+    web_sys::window()
+        .ok_or(StorageError::Unsupported)?
+        .local_storage()
+        .map_err(js_storage_error)?
+        .ok_or(StorageError::Unsupported)
+}
+
+fn js_storage_error(error: wasm_bindgen::JsValue) -> StorageError {
+    let field = |name: &str| {
+        js_sys::Reflect::get(&error, &wasm_bindgen::JsValue::from_str(name))
+            .ok()
+            .and_then(|value| value.as_string())
+            .unwrap_or_default()
+    };
+    let name = field("name");
+    let message = field("message");
+    let text = error.as_string().unwrap_or_default();
+    classify_browser_storage_error(&name, &format!("{message} {text}"))
+}
+
+impl BrowserPlatform {
+    /// Hydrate before registration/init; only an unavailable startup accessor uses RAM.
+    pub(crate) fn hydrate_storage(&self) -> Result<mp_runtime::MemoryStorage, StorageError> {
+        if self.storage_probe.clone()? {
+            mp_runtime::MemoryStorage::from_backend(&BrowserStorage::new(
+                self.namespace(),
+                LocalStorageBacking,
+            ))
+        } else {
+            Ok(mp_runtime::MemoryStorage::new())
+        }
+    }
+
+    /// Whether this session selected persistence at startup, without retrying the probe.
+    pub(crate) fn storage_is_persistent(&self) -> bool {
+        matches!(self.storage_probe, Ok(true))
+    }
+
+    fn storage_backend(
+        &self,
+        key: Option<&str>,
+    ) -> Result<BrowserStorage<LocalStorageBacking>, StorageError> {
+        if let Some(key) = key {
+            validate_key(key).map_err(|error| StorageError::InvalidKey(error.to_string()))?;
+        }
+        if !self.storage_probe.clone()? {
+            return Err(StorageError::Unsupported);
+        }
+        Ok(BrowserStorage::new(self.namespace(), LocalStorageBacking))
     }
 
     fn enqueue_reply(&self, reply: StorageReply) {
-        self.enqueue(PlatformEvent::StorageEvent(encode_reply(&reply)));
+        self.enqueue(PlatformEvent::StorageEvent(encode_storage_reply(&reply)));
     }
 
-    fn fail(&self, key: Option<&str>, reason: &str) {
-        self.enqueue_reply(StorageReply::Failed {
-            key: key.map(str::to_owned),
-            reason: reason.to_owned(),
-        });
-    }
-
-    fn invalid_key(&self, key: &str) {
-        self.enqueue_reply(StorageReply::BadPayload {
-            key: Some(key.to_owned()),
-        });
-    }
-}
-
-fn local_storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok().flatten()
-}
-
-fn js_error_text(error: &wasm_bindgen::JsValue) -> String {
-    let mut parts = Vec::new();
-    if let Some(text) = error.as_string() {
-        parts.push(text);
-    }
-    for name in ["name", "message"] {
-        let key = wasm_bindgen::JsValue::from_str(name);
-        if let Ok(value) = js_sys::Reflect::get(error, &key)
-            && let Some(text) = value.as_string()
-        {
-            parts.push(text);
-        }
-    }
-    parts.join(" ").to_ascii_lowercase()
-}
-
-fn error_reason(error: &wasm_bindgen::JsValue, quota: bool) -> String {
-    let text = js_error_text(error);
-    if quota && text.contains("quota") {
-        "io: quota exceeded".to_owned()
-    } else if text.contains("security")
-        || text.contains("blocked")
-        || text.contains("denied")
-        || text.contains("disabled")
-    {
-        "unsupported".to_owned()
-    } else {
-        "io: storage error".to_owned()
+    fn fail(&self, key: Option<&str>, error: StorageError) {
+        let key = key.map(str::to_owned);
+        let reply = match error {
+            StorageError::InvalidKey(_) => StorageReply::BadPayload { key },
+            StorageError::CorruptedOrInvalidated if key.is_some() => StorageReply::Corrupted {
+                key: key.unwrap_or_default(),
+            },
+            error => StorageReply::Failed {
+                key,
+                reason: match error {
+                    StorageError::Unsupported => "unsupported".into(),
+                    StorageError::QuotaExceeded(detail) => format!("quota_exceeded: {detail}"),
+                    other => format!("io: {other}"),
+                },
+            },
+        };
+        self.enqueue_reply(reply);
     }
 }
 
@@ -78,145 +128,58 @@ impl StorageService for BrowserPlatform {
     }
 
     fn read(&self, key: &str) {
-        if validate_key(key).is_err() {
-            self.invalid_key(key);
-            return;
-        }
-        let Some(storage) = local_storage() else {
-            self.fail(Some(key), "unsupported");
-            return;
-        };
-        match storage.get_item(&self.storage_key(key)) {
-            Ok(Some(hex)) => match from_hex(&hex) {
-                Some(value) => self.enqueue_reply(StorageReply::Value {
-                    key: key.to_owned(),
-                    value,
-                }),
-                None => self.enqueue_reply(StorageReply::Corrupted {
-                    key: key.to_owned(),
-                }),
-            },
-            Ok(None) => self.enqueue_reply(StorageReply::Missing {
-                key: key.to_owned(),
+        match self
+            .storage_backend(Some(key))
+            .and_then(|storage| storage.read(key))
+        {
+            Ok(value) => self.enqueue_reply(StorageReply::Value {
+                key: key.into(),
+                value,
             }),
-            Err(error) => self.fail(Some(key), &error_reason(&error, false)),
+            Err(StorageError::NotFound) => {
+                self.enqueue_reply(StorageReply::Missing { key: key.into() })
+            }
+            Err(error) => self.fail(Some(key), error),
         }
     }
 
     fn save(&self, key: &str, value: &[u8]) {
-        if validate_key(key).is_err() {
-            self.invalid_key(key);
-            return;
-        }
-        let Some(storage) = local_storage() else {
-            self.fail(Some(key), "unsupported");
-            return;
-        };
-        match storage.set_item(&self.storage_key(key), &to_hex(value)) {
-            Ok(()) => self.enqueue_reply(StorageReply::Written {
-                key: key.to_owned(),
-            }),
-            Err(error) => self.fail(Some(key), &error_reason(&error, true)),
+        match self
+            .storage_backend(Some(key))
+            .and_then(|storage| storage.save(key, value))
+        {
+            Ok(()) => self.enqueue_reply(StorageReply::Written { key: key.into() }),
+            Err(error) => self.fail(Some(key), error),
         }
     }
 
     fn delete(&self, key: &str) {
-        if validate_key(key).is_err() {
-            self.invalid_key(key);
-            return;
-        }
-        let Some(storage) = local_storage() else {
-            self.fail(Some(key), "unsupported");
-            return;
-        };
-        match storage.remove_item(&self.storage_key(key)) {
-            Ok(()) => self.enqueue_reply(StorageReply::Deleted {
-                key: key.to_owned(),
-            }),
-            Err(error) => self.fail(Some(key), &error_reason(&error, false)),
+        match self
+            .storage_backend(Some(key))
+            .and_then(|storage| storage.delete(key))
+        {
+            Ok(()) => self.enqueue_reply(StorageReply::Deleted { key: key.into() }),
+            Err(error) => self.fail(Some(key), error),
         }
     }
 
     fn list(&self) {
-        let Some(storage) = local_storage() else {
-            self.fail(None, "unsupported");
-            return;
-        };
-        let Ok(length) = storage.length() else {
-            self.enqueue_reply(StorageReply::ListFailed);
-            return;
-        };
-        let prefix = self.prefix();
-        let mut keys = BTreeSet::new();
-        for index in 0..length {
-            match storage.key(index) {
-                Ok(Some(raw)) => {
-                    if let Some(logical) = raw.strip_prefix(&prefix)
-                        && validate_key(logical).is_ok()
-                    {
-                        keys.insert(logical.to_owned());
-                    }
-                }
-                Ok(None) => {}
-                Err(_) => {
-                    self.enqueue_reply(StorageReply::ListFailed);
-                    return;
-                }
-            }
+        match self
+            .storage_backend(None)
+            .and_then(|storage| storage.list())
+        {
+            Ok(keys) => self.enqueue_reply(StorageReply::Keys(keys)),
+            Err(error) => self.fail(None, error),
         }
-        self.enqueue_reply(StorageReply::Keys(keys.into_iter().collect()));
     }
 
     fn flush(&self) {
-        if local_storage().is_some() {
-            self.enqueue_reply(StorageReply::Flushed);
-        } else {
-            self.fail(None, "unsupported");
+        match self
+            .storage_backend(None)
+            .and_then(|storage| storage.flush())
+        {
+            Ok(()) => self.enqueue_reply(StorageReply::Flushed),
+            Err(error) => self.fail(None, error),
         }
     }
-}
-
-fn encode_reply(reply: &StorageReply) -> Vec<u8> {
-    let value = match reply {
-        StorageReply::Value { key, value } => {
-            serde_json::json!({"key": key, "hex": to_hex(value)})
-        }
-        StorageReply::Missing { key } => serde_json::json!({"key": key, "missing": true}),
-        StorageReply::Written { key } => serde_json::json!({"key": key, "ok": true}),
-        StorageReply::Deleted { key } => {
-            serde_json::json!({"key": key, "ok": true, "deleted": true})
-        }
-        StorageReply::Keys(keys) => serde_json::json!({"keys": keys}),
-        StorageReply::Corrupted { key } => {
-            serde_json::json!({"key": key, "error": "corrupted"})
-        }
-        StorageReply::Flushed => serde_json::json!({"flushed": true}),
-        StorageReply::BadPayload { key } => match key {
-            Some(key) => serde_json::json!({"error": "bad_payload", "key": key}),
-            None => serde_json::json!({"error": "bad_payload"}),
-        },
-        StorageReply::ListFailed => serde_json::json!({"error": "list_failed"}),
-        StorageReply::Failed { key, reason } => {
-            let (code, detail) = if reason.as_str() == "unsupported" {
-                ("unsupported", None)
-            } else if let Some(detail) = reason.strip_prefix("io: ") {
-                ("io", Some(detail))
-            } else if reason.as_str() == "io" {
-                ("io", None)
-            } else {
-                ("io", Some(reason.as_str()))
-            };
-            let mut object = serde_json::Map::new();
-            object.insert("error".to_owned(), code.into());
-            if let Some(detail) = detail {
-                object.insert("detail".to_owned(), detail.into());
-            }
-            if let Some(key) = key {
-                object.insert("key".to_owned(), key.as_str().into());
-            }
-            serde_json::Value::Object(object)
-        }
-        StorageReply::Invalid => serde_json::json!({"error": "invalid"}),
-    };
-    serde_json::to_vec(&value).unwrap_or_else(|_| br#"{"error":"invalid"}"#.to_vec())
 }

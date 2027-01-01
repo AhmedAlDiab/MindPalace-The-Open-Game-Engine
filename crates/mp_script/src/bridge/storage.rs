@@ -108,7 +108,7 @@ pub(super) fn delete(app: &mut GameApp, key: &str) -> bool {
     }
 }
 
-/// Drain the next `script.`-namespaced host reply as `(status, key, detail)`.
+/// Drain the next script-keyed or script-flush reply as `(status, key, detail)`.
 pub(super) fn poll(app: &mut GameApp) -> Option<(&'static str, String, Option<String>)> {
     use mp_platform::storage::StorageReply;
     let strip = |key: &str| key.strip_prefix("script.").unwrap_or(key).to_owned();
@@ -128,15 +128,15 @@ pub(super) fn poll(app: &mut GameApp) -> Option<(&'static str, String, Option<St
             key.as_deref().map(strip).unwrap_or_default(),
             Some(reason),
         ),
-        StorageReply::Keys(_)
-        | StorageReply::ListFailed
-        | StorageReply::Flushed
-        | StorageReply::Invalid => ("invalid", String::new(), None),
+        StorageReply::Flushed => ("flushed", String::new(), None),
+        StorageReply::Keys(_) | StorageReply::ListFailed | StorageReply::Invalid => {
+            ("invalid", String::new(), None)
+        }
     })
 }
 
 /// Install app-scoped `mp.storage_get`, `mp.storage_set`, `mp.storage_save`,
-/// `mp.storage_load`, `mp.storage_delete`, and `mp.storage_poll`.
+/// `mp.storage_load`, `mp.storage_delete`, `mp.storage_flush`, and `mp.storage_poll`.
 pub(super) fn bind_storage(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     // Capture the native reader before sandbox code can replace any globals.
     let buffer: Table = lua.globals().get("buffer")?;

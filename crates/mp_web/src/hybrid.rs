@@ -105,17 +105,33 @@ where
             "font path {font_path:?} is not listed in manifest assets"
         )));
     }
-    let mut app = GameApp::from_scene_with_source(
-        loaded.scene,
-        manifest.seed,
-        Arc::clone(&source),
-        PathBuf::from(&manifest.scene),
-    )
+    let platform = BrowserPlatform::new(manifest.project_id.clone());
+    let initial_storage = platform
+        .hydrate_storage()
+        .map_err(|error| WebError::new(format!("browser storage startup failed: {error}")))?;
+    let mut app = if platform.storage_is_persistent() {
+        GameApp::from_scene_with_external_storage(
+            loaded.scene,
+            manifest.seed,
+            Some(Arc::clone(&source)),
+            PathBuf::from(&manifest.scene),
+            None,
+            initial_storage,
+        )
+    } else {
+        GameApp::from_scene_with_initial_storage(
+            loaded.scene,
+            manifest.seed,
+            Some(Arc::clone(&source)),
+            PathBuf::from(&manifest.scene),
+            None,
+            initial_storage,
+        )
+    }
     .map_err(|error| WebError::new(format!("game initialization failed: {error}")))?;
     app.set_audio(AudioHandle::null(ClipBank::new().into_shared()));
     app.prepare_initial_frame();
     app.emit_runtime_hook_logs();
-    let platform = BrowserPlatform::new(manifest.project_id.clone());
     let backend = selected_backend(&options, &manifest);
     let canvas = dom::ensure_canvas(&window, &options.canvas_id)?;
     dom::mark_loading(&window, &options.canvas_id);

@@ -3,26 +3,32 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use mp_platform::storage::StorageError;
+use mp_platform::storage::browser::sanitize_browser_namespace;
 use mp_platform::{
     AdService, BillingService, GameServices, HapticKind, HapticService, PlatformEvent,
     PlatformServices, StorageService, UiCommand, UiDispatcher,
 };
-use mp_runtime::host_requests::ImeRequest;
+use mp_runtime::host_requests::{ImeRequest, MAX_STORAGE_REPLIES};
 use mp_runtime::{GameApp, HapticRequest, StorageRequest};
 
-/// Browser platform backed only by namespaced `localStorage` and an event FIFO.
+/// Browser platform with startup-selected namespaced `localStorage` or session RAM.
 #[derive(Clone, Debug)]
 pub struct BrowserPlatform {
     namespace: String,
     events: Arc<Mutex<VecDeque<PlatformEvent>>>,
+    /// Startup accessor outcome shared by all clones; operations never change the mode.
+    pub(crate) storage_probe: Result<bool, StorageError>,
 }
 
 impl BrowserPlatform {
-    /// Create a platform for a project id, sanitizing its storage namespace.
+    /// Sanitize the namespace and probe once; unavailable accessors select session RAM.
+    /// Other probe failures are retained for startup hydration to report.
     pub fn new(namespace: impl Into<String>) -> Self {
         Self {
-            namespace: sanitize_namespace(&namespace.into()),
+            namespace: sanitize_browser_namespace(&namespace.into()),
             events: Arc::new(Mutex::new(VecDeque::new())),
+            storage_probe: crate::platform_storage::probe_storage(),
         }
     }
 
@@ -37,18 +43,51 @@ impl BrowserPlatform {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push_back(event);
     }
-}
 
-fn sanitize_namespace(namespace: &str) -> String {
-    let cleaned: String = namespace
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
-        .take(128)
-        .collect();
-    if cleaned.is_empty() {
-        "default".to_owned()
-    } else {
-        cleaned
+    fn pending_storage_events(&self) -> usize {
+        self.events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .filter(|event| matches!(event, PlatformEvent::StorageEvent(_)))
+            .count()
+    }
+
+    fn take_storage_events(&self, limit: usize) -> [Option<PlatformEvent>; MAX_STORAGE_REPLIES] {
+        let mut events = self
+            .events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let count = limit.min(MAX_STORAGE_REPLIES);
+        std::array::from_fn(|index| {
+            if index >= count {
+                return None;
+            }
+            let position = events
+                .iter()
+                .position(|event| matches!(event, PlatformEvent::StorageEvent(_)))?;
+            events.remove(position)
+        })
+    }
+
+    fn pending_other_events(&self) -> usize {
+        self.events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .filter(|event| !matches!(event, PlatformEvent::StorageEvent(_)))
+            .count()
+    }
+
+    fn take_other_event(&self) -> Option<PlatformEvent> {
+        let mut events = self
+            .events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let position = events
+            .iter()
+            .position(|event| !matches!(event, PlatformEvent::StorageEvent(_)))?;
+        events.remove(position)
     }
 }
 
@@ -105,7 +144,8 @@ impl PlatformServices for BrowserPlatform {
     }
 }
 
-/// Drain runtime requests into the browser platform and poll replies back.
+/// Service one bounded storage turn per RAF, independently of fixed tick count.
+/// Other platform completions are consumed only from their entry snapshot.
 #[allow(dead_code)]
 pub(crate) fn drain_platform(
     app: &mut GameApp,
@@ -138,14 +178,29 @@ pub(crate) fn drain_platform(
             ImeRequest::Hide => platform.dispatch(UiCommand::HideIme),
         }
     }
-    for request in app.take_storage_requests() {
-        match request {
-            StorageRequest::Read { key } => platform.storage().read(&key),
-            StorageRequest::Save { key, value } => platform.storage().save(&key, &value),
-            StorageRequest::Delete { key } => platform.storage().delete(&key),
-            StorageRequest::List => platform.storage().list(),
-            StorageRequest::Flush => platform.storage().flush(),
+    let pending = platform.pending_storage_events();
+    if platform.storage_is_persistent() {
+        let budget = app.storage_reply_slots_remaining().saturating_sub(pending);
+        let requests = app.take_storage_request_batch(budget);
+        for request in requests.into_iter().flatten() {
+            match request {
+                StorageRequest::Read { key } => platform.storage().read(&key),
+                StorageRequest::Save { key, value } => platform.storage().save(&key, &value),
+                StorageRequest::Delete { key } => platform.storage().delete(&key),
+                StorageRequest::List => platform.storage().list(),
+                StorageRequest::Flush => platform.storage().flush(),
+            }
         }
+    } else if pending != 0 {
+        return Err(crate::WebError::new(
+            "unexpected storage completion in nonpersistent session",
+        ));
+    } else if let Err(error) = &platform.storage_probe {
+        return Err(crate::WebError::new(format!(
+            "browser storage startup failed: {error}"
+        )));
+    } else {
+        mp_runtime::host_requests::drain_memory_storage(app);
     }
     for request in app.drain_ad_requests() {
         crate::portal_bridge::dispatch_ad_request(window, &request, platform);
@@ -155,11 +210,18 @@ pub(crate) fn drain_platform(
     while app.take_screenshot_request().is_some() {
         log::debug!("browser platform ignores screenshot request");
     }
-    while let Some(event) = platform.poll_event() {
+    let completions = platform.take_storage_events(app.storage_reply_slots_remaining());
+    let other_count = platform.pending_other_events();
+    for event in completions.into_iter().flatten() {
+        if let PlatformEvent::StorageEvent(payload) = event {
+            app.apply_storage_reply(mp_platform::decode_reply(&payload));
+        }
+    }
+    for _ in 0..other_count {
+        let Some(event) = platform.take_other_event() else {
+            break;
+        };
         match event {
-            PlatformEvent::StorageEvent(payload) => {
-                app.apply_storage_reply(mp_platform::decode_reply(&payload));
-            }
             PlatformEvent::AdEvent(_) | PlatformEvent::BannerEvent(_) => {
                 if let Some(reply) = mp_platform::decode_ad_event(&event) {
                     app.push_ad_event(reply);
@@ -170,4 +232,42 @@ pub(crate) fn drain_platform(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_event_snapshots_preserve_fifo_capacity_and_other_events() {
+        let platform = BrowserPlatform {
+            namespace: "test".into(),
+            events: Arc::new(Mutex::new(VecDeque::new())),
+            storage_probe: Ok(true),
+        };
+        platform.enqueue(PlatformEvent::BackPress);
+        for index in 0..=MAX_STORAGE_REPLIES {
+            platform.enqueue(PlatformEvent::StorageEvent(vec![index as u8]));
+        }
+        assert!(platform.take_storage_events(0).iter().all(Option::is_none));
+        let captured = platform.take_storage_events(MAX_STORAGE_REPLIES);
+        platform.enqueue(PlatformEvent::StorageEvent(vec![99]));
+        for (index, event) in captured.into_iter().enumerate() {
+            assert!(matches!(event, Some(PlatformEvent::StorageEvent(payload))
+                if payload == [index as u8]));
+        }
+        assert_eq!(platform.pending_storage_events(), 2);
+        assert_eq!(platform.pending_other_events(), 1);
+        assert!(matches!(
+            platform.take_other_event(),
+            Some(PlatformEvent::BackPress)
+        ));
+        let retained = platform.take_storage_events(1);
+        assert!(
+            matches!(&retained[0], Some(PlatformEvent::StorageEvent(payload))
+            if payload == &[MAX_STORAGE_REPLIES as u8])
+        );
+        assert!(retained[1..].iter().all(Option::is_none));
+        assert_eq!(platform.pending_storage_events(), 1);
+    }
 }

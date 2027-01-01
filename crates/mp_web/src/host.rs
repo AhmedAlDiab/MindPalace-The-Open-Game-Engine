@@ -78,6 +78,10 @@ pub(crate) async fn run(
         source,
         scene,
     } = loaded;
+    let platform = BrowserPlatform::new(manifest.project_id.clone());
+    let initial_storage = platform
+        .hydrate_storage()
+        .map_err(|error| WebError::new(format!("browser storage startup failed: {error}")))?;
     let scripted_plugin = build_script_plugin(&manifest, &source, plugin.is_some())?;
     let active_plugin: Option<Box<dyn GamePlugin>> = plugin.or(scripted_plugin);
     let bank = active_plugin
@@ -85,17 +89,29 @@ pub(crate) async fn run(
         .and_then(|plugin| plugin.audio_bank())
         .unwrap_or_else(|| ClipBank::new().into_shared());
     let scene_path = PathBuf::from(&manifest.scene);
-    let mut app = match active_plugin.as_deref() {
-        Some(p) => {
-            GameApp::from_scene_with_source_and_plugin(scene, manifest.seed, source, scene_path, p)
-        }
-        None => GameApp::from_scene_with_source(scene, manifest.seed, source, scene_path),
+    let mut app = if platform.storage_is_persistent() {
+        GameApp::from_scene_with_external_storage(
+            scene,
+            manifest.seed,
+            Some(source),
+            scene_path,
+            active_plugin.as_deref(),
+            initial_storage,
+        )
+    } else {
+        GameApp::from_scene_with_initial_storage(
+            scene,
+            manifest.seed,
+            Some(source),
+            scene_path,
+            active_plugin.as_deref(),
+            initial_storage,
+        )
     }
     .map_err(|error| WebError::new(format!("game initialization failed: {error}")))?;
     app.set_audio(AudioHandle::null(bank));
     app.prepare_initial_frame();
     app.emit_runtime_hook_logs();
-    let platform = BrowserPlatform::new(manifest.project_id.clone());
     if let Some(error) = app.script_error() {
         return Err(WebError::new(format!("script init failed: {error}")));
     }

@@ -1,10 +1,12 @@
 -- Async storage contract
 -- `storage_set` and `storage_get` access session RAM synchronously.
--- `storage_save`, `storage_load`, and `storage_delete` enqueue async host I/O on a 16-entry queue;
+-- `storage_save`, `storage_load`, `storage_delete`, and `storage_flush` enqueue async host I/O;
 -- returning true means queued, not durable. Full-queue save/delete rolls back optimistic RAM writes.
 -- `storage_poll` drains one `script.`-namespaced host reply as `(status, key, detail)` where status
 -- is "written", "value", "missing", "deleted", "corrupted", "bad_payload", or "failed" with detail,
 -- or `(nil, nil, nil)` when empty. Use `storage_poll` to distinguish failed writes from durable ones.
+-- `storage_flush()` accepts exactly zero arguments and may also reject a full ownership ledger.
+-- Its completion is ("flushed", "", nil) or ("failed", "", detail), never a host flush/list reply.
 local mp: {
     bounds: (id: number) -> (number?, number?, number?, number?),
     camera_follow: (id: number) -> boolean,
@@ -48,6 +50,7 @@ local mp: {
     spawn: (prefab: string, x: number, y: number) -> number?,
     stop_tween: (id: number) -> boolean,
     storage_delete: (key: string) -> boolean,
+    storage_flush: () -> boolean,
     storage_get: (key: string) -> string?,
     storage_load: (key: string) -> boolean,
     storage_poll: () -> (string?, string?, string?),

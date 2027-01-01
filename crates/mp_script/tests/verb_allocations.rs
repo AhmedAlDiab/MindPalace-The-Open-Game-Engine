@@ -220,3 +220,45 @@ fn warmed_audio_requests_use_zero_rust_and_lua_bytes() {
     run(60).unwrap();
     measure(&vm, || run(600));
 }
+
+#[test]
+fn warmed_storage_flush_queue_drain_and_poll_use_zero_rust_and_lua_bytes() {
+    use mp_runtime::host_requests::drain_memory_storage;
+
+    let scene =
+        serde_json::from_str(r#"{"name":"flush","canvas":{"width":320,"height":240}}"#).unwrap();
+    let mut app = GameApp::from_scene(scene, 42).unwrap();
+    let vm = ScriptVm::new(ScriptConfig::default()).unwrap();
+    let module = vm
+        .load_module(
+            "flush.luau",
+            r#"return {
+                queue = function()
+                    assert(mp.storage_flush() == true)
+                    assert(mp.storage_poll() == nil)
+                end,
+                poll = function()
+                    local status, key, detail = mp.storage_poll()
+                    assert(status == 'flushed' and key == '' and detail == nil)
+                    local s, k, d = mp.storage_poll()
+                    assert(s == nil and k == nil and d == nil)
+                end,
+            }"#,
+        )
+        .unwrap();
+    let queue: mlua::Function = module.get("queue").unwrap();
+    let poll: mlua::Function = module.get("poll").unwrap();
+    let mut run = |count| -> Result<(), ScriptError> {
+        for _ in 0..count {
+            with_app_scope(&mut app, || vm.call::<_, ()>(&queue, (), "flush.luau"))?;
+            drain_memory_storage(&mut app);
+            with_app_scope(&mut app, || vm.call::<_, ()>(&poll, (), "flush.luau"))?;
+        }
+        Ok(())
+    };
+    run(60).unwrap();
+    measure(&vm, || run(600));
+    assert_eq!(app.dropped_storage_count(), 0);
+    assert_eq!(app.dropped_storage_reply_count(), 0);
+    assert_eq!(app.tick(), 0);
+}

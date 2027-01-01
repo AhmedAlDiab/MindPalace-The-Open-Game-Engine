@@ -123,6 +123,34 @@ fn desktop_storage_service_persists_and_cleans_up_temp_files() {
         .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
         .collect();
     assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+    drop(svc);
+    let reopened = DesktopStorageService::new(FileStorage::new(&dir));
+    reopened.read("best");
+    let Some(mp_platform::PlatformEvent::StorageEvent(payload)) = reopened.poll_event() else {
+        panic!("expected reopened StorageEvent");
+    };
+    assert_eq!(
+        decode_reply(&payload),
+        StorageReply::Value {
+            key: "best".to_owned(),
+            value: b"42".to_vec(),
+        }
+    );
+    let initial = mp_runtime::MemoryStorage::from_backend(reopened.file_storage()).unwrap();
+    let mut app = GameApp::from_scene_with_initial_storage(
+        scene_without_ui(),
+        42,
+        None,
+        "scenes/main.scene.json",
+        None,
+        initial,
+    )
+    .unwrap();
+    app.prepare_initial_frame();
+    assert_eq!(app.storage().get("best"), Some(b"42".as_slice()));
+    assert_eq!(app.tick(), 0);
+    drop(app);
+    drop(reopened);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

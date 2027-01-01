@@ -26,6 +26,7 @@ mod preview_loop;
 mod preview_textures;
 pub mod screenshot;
 pub mod storage;
+mod storage_pump;
 pub mod storage_service;
 pub use storage_service::DesktopStorageService;
 mod ui_preview;
@@ -45,10 +46,11 @@ use mp_render_2d::{
     CameraView, DEFAULT_QUAD_SHADER, QuadBatch, QuadInstance, Renderer2D, ViewportRect,
     fit_viewport, phone_viewport,
 };
-use mp_runtime::{GameApp, GamePlugin, InputEvent, InputScript};
+use mp_runtime::{GameApp, GamePlugin, InputEvent, InputScript, MemoryStorage};
 
 use crate::preview_loop::{PreviewCadence, pump_ime};
 use crate::preview_textures::{PreviewTextures, revisions, upload_preview_textures};
+use crate::storage_pump::{close_storage_turn, pump_storage};
 use crate::ui_preview::UiPreview;
 use mp_schema::Scene;
 use winit::application::ApplicationHandler;
@@ -261,7 +263,9 @@ pub fn validate_record_output(path: &Path) -> Result<(), DesktopError> {
 }
 
 struct PreviewState {
-    persistent_storage: storage::FileStorage,
+    persistent_storage: DesktopStorageService,
+    closing_turns: Option<u8>,
+    close_storage_failure: Option<mp_platform::storage::StorageReply>,
     window: Arc<Window>,
     renderer: RenderManager,
     graphics: Option<PreviewGraphics>,
@@ -502,6 +506,17 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             return;
         }
 
+        let persistent_storage =
+            DesktopStorageService::new(storage::FileStorage::for_project(&self.options.scene_path));
+        let initial_storage = match MemoryStorage::from_backend(persistent_storage.file_storage()) {
+            Ok(storage) => storage,
+            Err(error) => {
+                self.startup_error = Some(DesktopError::Startup(error.to_string()));
+                event_loop.exit();
+                return;
+            }
+        };
+
         let attributes = Window::default_attributes()
             .with_title(self.options.title.clone())
             .with_inner_size(LogicalSize::new(
@@ -531,30 +546,14 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
             return;
         }
 
-        let app = match (
+        let app = GameApp::from_scene_with_external_storage(
+            self.options.scene.clone(),
+            self.options.seed,
             self.options.asset_source.clone(),
+            self.options.scene_path.clone(),
             self.options.plugin.as_deref(),
-        ) {
-            (Some(source), Some(plugin)) => GameApp::from_scene_with_source_and_plugin(
-                self.options.scene.clone(),
-                self.options.seed,
-                source,
-                self.options.scene_path.clone(),
-                plugin,
-            ),
-            (Some(source), None) => GameApp::from_scene_with_source(
-                self.options.scene.clone(),
-                self.options.seed,
-                source,
-                self.options.scene_path.clone(),
-            ),
-            (None, Some(plugin)) => GameApp::from_scene_with_plugin(
-                self.options.scene.clone(),
-                self.options.seed,
-                plugin,
-            ),
-            (None, None) => GameApp::from_scene(self.options.scene.clone(), self.options.seed),
-        };
+            initial_storage,
+        );
         let mut app = match app {
             Ok(app) => app,
             Err(error) => {
@@ -617,10 +616,10 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
 
         window.request_redraw();
         let now = Instant::now();
-        let persistent_storage = storage::FileStorage::for_project(&self.options.scene_path);
-        mp_runtime::host_requests::drain_storage(&mut app, &persistent_storage);
         self.state = Some(PreviewState {
             persistent_storage,
+            closing_turns: None,
+            close_storage_failure: None,
             window,
             renderer,
             graphics: Some(graphics),
@@ -681,16 +680,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(state) = self.state.as_mut() {
-                    mp_runtime::host_requests::drain_storage(
-                        &mut state.app,
-                        &state.persistent_storage,
-                    );
-                    if let Some(audio) = state.app.audio_mut() {
-                        let _ = audio.pause();
-                    }
-                }
-                event_loop.exit();
+                self.request_close(event_loop);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 match event.state {
@@ -735,7 +725,7 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
                                 None => false,
                             };
                             if !dismissed {
-                                event_loop.exit();
+                                self.request_close(event_loop);
                             }
                         } else if !event.repeat
                             && let Some(state) = self.state.as_mut()
@@ -894,7 +884,26 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(state) = self.state.as_mut() {
+            if let Some(turns) = state.closing_turns.as_mut() {
+                // Two turns cover the entry provider backlog plus sixteen queued requests.
+                match close_storage_turn(
+                    &mut state.app,
+                    &state.persistent_storage,
+                    turns,
+                    &mut state.close_storage_failure,
+                ) {
+                    Ok(false) => event_loop.set_control_flow(ControlFlow::Poll),
+                    result => {
+                        if let Err(error) = result {
+                            self.startup_error = Some(DesktopError::Startup(format!("{error:?}")));
+                        }
+                        event_loop.exit();
+                    }
+                }
+                return;
+            }
             // Host replies must progress even when paused or no frame is drawn.
+            pump_storage(&mut state.app, &state.persistent_storage);
             pump_ime(&mut state.app);
             if state.cadence.take_due(Instant::now()) {
                 state.window.request_redraw();
@@ -905,10 +914,24 @@ impl ApplicationHandler<UserEvent> for PreviewApp {
 }
 
 impl PreviewApp {
+    fn request_close(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(state) = self.state.as_mut() {
+            state.closing_turns.get_or_insert(2);
+            if let Some(audio) = state.app.audio_mut() {
+                let _ = audio.pause();
+            }
+        } else {
+            event_loop.exit();
+        }
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let Some(state) = self.state.as_mut() else {
             return;
         };
+        if state.closing_turns.is_some() {
+            return;
+        }
         if state.renderer.device_lost() {
             recover_preview_device(state, event_loop, &mut self.startup_error);
             return;
@@ -933,7 +956,6 @@ impl PreviewApp {
                 state.app.step();
                 state.app.emit_runtime_hook_logs();
                 pump_ime(&mut state.app);
-                mp_runtime::host_requests::drain_storage(&mut state.app, &state.persistent_storage);
                 capture_recorded_input(state);
                 state.ui_preview.step(mp_core::FIXED_TIMESTEP_SECS as f32);
                 state.step_once = false;
@@ -944,7 +966,6 @@ impl PreviewApp {
                 state.app.step();
                 state.app.emit_runtime_hook_logs();
                 pump_ime(&mut state.app);
-                mp_runtime::host_requests::drain_storage(&mut state.app, &state.persistent_storage);
                 capture_recorded_input(state);
             }
             state.ui_preview.step(delta as f32);

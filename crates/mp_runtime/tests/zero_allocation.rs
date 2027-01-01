@@ -346,3 +346,84 @@ fn strokes_do_not_allocate_over_warm_ticks() {
     let after = end(guard);
     assert_eq!(before, after, "stroke buffer allocated");
 }
+
+#[test]
+fn warmed_storage_flush_snapshots_preserve_fifo_and_origins_without_allocating() {
+    use mp_platform::storage::StorageReply;
+    use mp_runtime::StorageRequest;
+    use mp_runtime::host_requests::{MAX_STORAGE_REPLIES, MAX_STORAGE_REQUESTS};
+
+    let scene =
+        serde_json::from_str(r#"{"name":"flush","canvas":{"width":320,"height":240}}"#).unwrap();
+    let mut app = GameApp::from_scene(scene, 42).unwrap();
+    let mut run = |count| {
+        for _ in 0..count {
+            for index in 0..MAX_STORAGE_REQUESTS {
+                if index % 4 == 0 || index % 4 == 3 {
+                    assert!(app.request_storage(StorageRequest::Flush));
+                } else {
+                    assert!(app.request_script_storage_flush());
+                }
+            }
+            for pair in 0..MAX_STORAGE_REQUESTS / 2 {
+                let requests = app.take_storage_request_batch(2);
+                assert_eq!(
+                    requests[..2],
+                    [Some(StorageRequest::Flush), Some(StorageRequest::Flush)]
+                );
+                assert!(requests[2..].iter().all(Option::is_none));
+                app.apply_storage_reply(StorageReply::Flushed);
+                let host_first = pair % 2 == 0;
+                assert_eq!(
+                    app.take_script_storage_reply(),
+                    if host_first {
+                        None
+                    } else {
+                        Some(StorageReply::Flushed)
+                    }
+                );
+                let replies = app.take_storage_reply_batch();
+                app.apply_storage_reply(StorageReply::Flushed);
+                assert_eq!(
+                    replies[0],
+                    if host_first {
+                        Some(StorageReply::Flushed)
+                    } else {
+                        None
+                    }
+                );
+                assert!(replies[1..].iter().all(Option::is_none));
+                assert_eq!(
+                    app.take_script_storage_reply(),
+                    if host_first {
+                        Some(StorageReply::Flushed)
+                    } else {
+                        None
+                    }
+                );
+                assert_eq!(
+                    app.take_storage_reply(),
+                    if host_first {
+                        None
+                    } else {
+                        Some(StorageReply::Flushed)
+                    }
+                );
+                assert_eq!(app.storage_reply_slots_remaining(), MAX_STORAGE_REPLIES);
+            }
+            assert!(
+                app.take_storage_request_batch(MAX_STORAGE_REQUESTS)
+                    .iter()
+                    .all(Option::is_none)
+            );
+        }
+    };
+    run(60);
+    let (guard, before) = begin();
+    run(600);
+    let after = end(guard);
+    assert_eq!(before, after, "storage flush snapshots allocated");
+    assert_eq!(app.dropped_storage_count(), 0);
+    assert_eq!(app.dropped_storage_reply_count(), 0);
+    assert_eq!(app.tick(), 0);
+}

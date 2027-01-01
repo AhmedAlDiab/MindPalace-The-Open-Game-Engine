@@ -323,17 +323,40 @@ pub(super) fn bind_storage_callbacks(
         })?
     };
     mp.set("storage_get", get)?;
-    let storage_poll_fn = lua.create_function(|_, args: mlua::MultiValue| {
-        scoped(
+    let flushed = lua.create_string("flushed")?;
+    let empty = lua.create_string("")?;
+    let storage_poll_fn = lua.create_function(move |lua, args: mlua::MultiValue| {
+        let reply = scoped(
             || args.is_empty().then_some(()),
             |app, ()| storage::poll(app),
-        )
-        .map(|reply| match reply {
-            Some((status, key, detail)) => (Some(status), Some(key), detail),
+        )?;
+        Ok(match reply {
+            Some((status, key, detail)) => (
+                Some(if status == "flushed" {
+                    flushed.clone()
+                } else {
+                    lua.create_string(status)?
+                }),
+                Some(if key.is_empty() {
+                    empty.clone()
+                } else {
+                    lua.create_string(key)?
+                }),
+                detail,
+            ),
             None => (None, None, None),
         })
     })?;
     mp.set("storage_poll", storage_poll_fn)?;
+    mp.set(
+        "storage_flush",
+        lua.create_function(|_, args: mlua::MultiValue| {
+            scoped(
+                || args.is_empty().then_some(()),
+                |app, ()| app.request_script_storage_flush(),
+            )
+        })?,
+    )?;
     bind!(lua, mp, "storage_set", StorageSet);
     bind!(lua, mp, "storage_save", StorageSave);
     bind!(lua, mp, "storage_load", StorageLoad);

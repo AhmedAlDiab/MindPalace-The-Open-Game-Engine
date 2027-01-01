@@ -21,6 +21,12 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+pub mod browser;
+mod limits;
+pub use limits::{
+    MAX_STORAGE_KEYS, MAX_TOTAL_BYTES, MAX_VALUE_BYTES, StorageLimits, check_storage_write,
+};
+
 /// Longest accepted key.
 pub const MAX_KEY_LEN: usize = 64;
 

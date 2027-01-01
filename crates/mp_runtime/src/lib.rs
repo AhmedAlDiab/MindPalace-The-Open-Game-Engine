@@ -1053,6 +1053,8 @@ impl GameApp {
             None,
             PathBuf::from("scenes/main.scene.json"),
             None,
+            MemoryStorage::new(),
+            false,
         )
     }
 
@@ -1068,6 +1070,8 @@ impl GameApp {
             None,
             PathBuf::from("scenes/main.scene.json"),
             Some(plugin),
+            MemoryStorage::new(),
+            false,
         )
     }
 
@@ -1078,7 +1082,15 @@ impl GameApp {
         source: Arc<dyn AssetSource>,
         scene_path: impl Into<PathBuf>,
     ) -> Result<Self, BuildError> {
-        Self::build(scene, seed, Some(source), scene_path.into(), None)
+        Self::build(
+            scene,
+            seed,
+            Some(source),
+            scene_path.into(),
+            None,
+            MemoryStorage::new(),
+            false,
+        )
     }
 
     /// Build an app with a game plugin and CPU asset metadata.
@@ -1089,7 +1101,15 @@ impl GameApp {
         scene_path: impl Into<PathBuf>,
         plugin: &dyn GamePlugin,
     ) -> Result<Self, BuildError> {
-        Self::build(scene, seed, Some(source), scene_path.into(), Some(plugin))
+        Self::build(
+            scene,
+            seed,
+            Some(source),
+            scene_path.into(),
+            Some(plugin),
+            MemoryStorage::new(),
+            false,
+        )
     }
 
     /// Load a `.scene.json` file from `scene_path` through `source` and build an app with `plugin`.
@@ -1115,6 +1135,8 @@ impl GameApp {
         source: Option<Arc<dyn AssetSource>>,
         scene_path: PathBuf,
         plugin: Option<&dyn GamePlugin>,
+        initial_storage: MemoryStorage,
+        external_storage: bool,
     ) -> Result<Self, BuildError> {
         let fx_state = fx::FxState::from_scene(&scene, seed);
         // Anchor containment on the source's namespace, not on the host working
@@ -1184,12 +1206,12 @@ impl GameApp {
             music: None,
             music_pump_frame: 0,
             id_scratch: Vec::with_capacity(256),
-            storage: storage::MemoryStorage::new(),
+            storage: initial_storage,
             fx: fx_state,
             motion: Box::default(),
             transition_event: transition::TransitionEvent::None,
             utc_date_override: None,
-            host_requests: host_requests::HostRequests::new(),
+            host_requests: host_requests::HostRequests::new(external_storage),
             scene_manager: scenes::SceneManager::new(),
             utc_timestamp_override: None,
             runtime_hook: None,

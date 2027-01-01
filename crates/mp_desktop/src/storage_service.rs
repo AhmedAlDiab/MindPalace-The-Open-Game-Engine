@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use mp_platform::storage::{StorageError, SyncStorage, to_hex};
 use mp_platform::{PlatformEvent, StorageService};
+use mp_runtime::host_requests::MAX_STORAGE_REPLIES;
 
 use crate::storage::FileStorage;
 
@@ -35,13 +36,44 @@ impl DesktopStorageService {
 
     /// Pop the oldest queued storage reply event, if any.
     pub fn poll_event(&self) -> Option<PlatformEvent> {
-        self.events.lock().ok()?.pop_front()
+        self.events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .pop_front()
+    }
+
+    /// Completions already owed app reply slots before dispatching new requests.
+    pub(crate) fn pending_event_count(&self) -> usize {
+        self.events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .len()
+    }
+
+    /// Remove one fixed-size FIFO snapshot without consuming later completions.
+    pub(crate) fn take_event_batch(
+        &self,
+        limit: usize,
+    ) -> [Option<PlatformEvent>; MAX_STORAGE_REPLIES] {
+        let mut events = self
+            .events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let count = limit.min(events.len());
+        std::array::from_fn(|index| {
+            if index < count {
+                events.pop_front()
+            } else {
+                None
+            }
+        })
     }
 
     fn push_raw(&self, json: String) {
-        if let Ok(mut queue) = self.events.lock() {
-            queue.push_back(PlatformEvent::StorageEvent(json.into_bytes()));
-        }
+        self.events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push_back(PlatformEvent::StorageEvent(json.into_bytes()));
     }
 
     fn push_error(&self, key: Option<&str>, error: StorageError) {

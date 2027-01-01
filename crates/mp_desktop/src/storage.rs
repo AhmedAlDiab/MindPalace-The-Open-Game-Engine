@@ -6,11 +6,13 @@
 
 use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use mp_platform::storage::{StorageError, SyncStorage, validate_key};
+use mp_platform::storage::{
+    MAX_VALUE_BYTES, StorageError, StorageLimits, SyncStorage, check_storage_write, validate_key,
+};
 
 /// Error returned by [`FileStorage::migrate_slot_with_backup`].
 #[derive(Debug, PartialEq, Eq)]
@@ -122,6 +124,66 @@ impl FileStorage {
         Ok(self.root.join(key))
     }
 
+    fn open_slot(&self, key: &str) -> Result<(fs::File, usize), StorageError> {
+        let path = self.path_for(key)?;
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(StorageError::NotFound);
+            }
+            Err(error) => return Err(io(error)),
+        };
+        if !metadata.is_file() {
+            return Err(StorageError::Io(
+                "storage slot is not a regular file".into(),
+            ));
+        }
+        let file = fs::File::open(&path).map_err(io)?;
+        let metadata = file.metadata().map_err(io)?;
+        if !metadata.is_file() {
+            return Err(StorageError::Io(
+                "storage slot is not a regular file".into(),
+            ));
+        }
+        let length = usize::try_from(metadata.len())
+            .map_err(|_| StorageError::QuotaExceeded("storage value is too large".into()))?;
+        check_storage_write(StorageLimits::default(), key, 0, 0, None, length)?;
+        Ok((file, length))
+    }
+
+    fn inventory(&self) -> Result<Vec<(String, usize)>, StorageError> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(io(error)),
+        };
+        let mut slots = Vec::new();
+        let mut total = 0;
+        for entry in entries {
+            let entry = entry.map_err(io)?;
+            let name = entry.file_name();
+            if name.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            let key = name
+                .into_string()
+                .map_err(|_| StorageError::InvalidKey("non-UTF-8 storage filename".into()))?;
+            let (_, length) = self.open_slot(&key)?;
+            check_storage_write(
+                StorageLimits::default(),
+                &key,
+                slots.len(),
+                total,
+                None,
+                length,
+            )?;
+            total += length;
+            slots.push((key, length));
+        }
+        slots.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        Ok(slots)
+    }
+
     fn tmp_for(&self, key: &str) -> PathBuf {
         let (pid, seq) = next_temp_id();
         self.root.join(format!(".{key}.{pid}.{seq}.tmp"))
@@ -198,26 +260,49 @@ fn io(error: std::io::Error) -> StorageError {
     StorageError::Io(error.to_string())
 }
 
+fn read_bounded(file: fs::File, length: usize) -> Result<Vec<u8>, StorageError> {
+    let mut bytes = Vec::with_capacity(length + 1);
+    file.take(MAX_VALUE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() > MAX_VALUE_BYTES {
+        return Err(StorageError::QuotaExceeded(
+            "storage value grew past its limit".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
 impl SyncStorage for FileStorage {
     fn read(&self, key: &str) -> Result<Vec<u8>, StorageError> {
-        let path = self.path_for(key)?;
-        match fs::read(&path) {
-            Ok(bytes) => Ok(bytes),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Err(StorageError::NotFound)
-            }
-            Err(error) => Err(io(error)),
-        }
+        let (file, length) = self.open_slot(key)?;
+        read_bounded(file, length)
     }
 
     fn save(&self, key: &str, value: &[u8]) -> Result<(), StorageError> {
         let path = self.path_for(key)?;
+        let limits = StorageLimits::default();
+        check_storage_write(limits, key, 0, 0, None, value.len())?;
+        let slots = self.inventory()?;
+        let total = slots.iter().map(|(_, length)| length).sum();
+        let previous = slots
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, length)| *length);
+        check_storage_write(limits, key, slots.len(), total, previous, value.len())?;
+        // shortcut: concurrent processes can race this inventory; add coordination if shared writers are required.
         self.ensure_dir()?;
         let tmp = self.tmp_for(key);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .map_err(io)?;
         let result = (|| -> std::io::Result<()> {
-            let mut file = fs::File::create(&tmp)?;
+            let mut file = file;
             file.write_all(value)?;
             file.sync_all()?;
+            drop(file);
             fs::rename(&tmp, &path)?;
             Ok(())
         })();
@@ -237,22 +322,7 @@ impl SyncStorage for FileStorage {
     }
 
     fn list(&self) -> Result<Vec<String>, StorageError> {
-        let entries = match fs::read_dir(&self.root) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(io(error)),
-        };
-        let mut keys = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(io)?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || validate_key(&name).is_err() {
-                continue;
-            }
-            keys.push(name);
-        }
-        keys.sort();
-        Ok(keys)
+        Ok(self.inventory()?.into_iter().map(|(key, _)| key).collect())
     }
 
     fn flush(&self) -> Result<(), StorageError> {
@@ -273,3 +343,7 @@ impl SyncStorage for FileStorage {
 #[cfg(test)]
 #[path = "storage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "storage_persistence_tests.rs"]
+mod persistence_tests;

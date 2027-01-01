@@ -146,6 +146,33 @@ requires `--abi all`, and the base `arm64-v8a` APK ceiling remains
   the `mp_web.json` manifest both accept a `backend` field with values `"auto"`,
   `"webgpu"`, or `"webgl2"`. Unknown values are rejected, and a conflicting
   explicit option/manifest pair fails validation.
+- **Storage startup and compatibility**: Browser persistence retains the legacy
+  `mp_web:<sanitized project namespace>:<logical key>` localStorage keys and hex
+  values, including the `script.` logical-key prefix. The portable storage core
+  enforces 256 keys, 1 MiB per decoded value and 16 MiB total decoded value bytes.
+  Before app construction and any registration/init callback, the host hydrates
+  a sorted, fully validated RAM candidate without ticking. Missing namespaces
+  are empty and deleted keys do not reappear. An unavailable startup accessor
+  selects an empty nonpersistent RAM session. Enumeration/read failures,
+  disappeared listed entries, invalid/duplicate keys, corrupt hex and quota
+  violations instead fail startup visibly through the boot error overlay;
+  persistent sessions never silently fall back to RAM after a later error.
+- **Bounded storage turns**: Both browser loops pump one owned request/completion
+  snapshot per RAF, even with zero fixed ticks. Requests and app replies each
+  have 16 slots; queued provider replies reserve capacity before dispatch, so
+  full reply queues defer FIFO work rather than lose completions. Applying a
+  reply updates RAM but invokes no callback inline; follow-up requests from
+  later callbacks wait for the next turn. Script flush completion ownership is
+  recorded separately from unrelated host List/Flush requests. Hybrid storage
+  wiring adds no plugin, Luau initialization or simulation steps; its live
+  browser storage regression is limited to persistence/startup hydration, not
+  script flush or callback servicing.
+- **Persistence limits**: localStorage `Flush` acknowledges access, not OS-level
+  power-loss durability. Storage handles are reacquired per operation. A fresh
+  namespace inventory validates quotas before writes, but inventory plus write
+  is not atomic across tabs; concurrent writers require external coordination
+  for a shared quota guarantee. Desktop/browser storage is not covered by the
+  Android implementation's encryption guarantee.
 - **Baseline 3D capabilities**: Before creating the hybrid 3D pipeline or
   rebuilding it for a new surface format, the host validates that the chosen
   colour format supports render attachment and the requested sample count (`1`

@@ -384,3 +384,525 @@ fn storage_poll_reports_status_distinguishes_failures_and_isolates_host_keys() {
         })
     );
 }
+
+#[test]
+fn storage_flush_is_exact_queued_and_routes_only_script_completions() {
+    use mp_platform::storage::StorageReply;
+    use mp_runtime::StorageRequest;
+
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    eval(
+        &mut app,
+        r#"
+        assert(mp.storage_flush(nil) == false)
+        assert(mp.storage_flush(1, 'extra') == false)
+        local s, k, d = mp.storage_poll()
+        assert(s == nil and k == nil and d == nil)
+    "#,
+    );
+    assert!(app.take_storage_requests().next().is_none());
+    assert!(app.request_storage(StorageRequest::List));
+    eval(&mut app, "assert(mp.storage_flush() == true)");
+    assert!(app.request_storage(StorageRequest::Flush));
+    eval(&mut app, "assert(mp.storage_flush() == true)");
+    assert_eq!(app.take_storage_requests().count(), 4);
+    app.apply_storage_reply(StorageReply::ListFailed);
+    app.apply_storage_reply(StorageReply::Flushed);
+    app.apply_storage_reply(StorageReply::Failed {
+        key: None,
+        reason: "io: host".into(),
+    });
+    app.apply_storage_reply(StorageReply::Failed {
+        key: None,
+        reason: "io: script".into(),
+    });
+    eval(
+        &mut app,
+        r#"
+        local s, k, d = mp.storage_poll()
+        assert(s == 'flushed' and k == '' and d == nil)
+        s, k, d = mp.storage_poll()
+        assert(s == 'failed' and k == '' and d == 'io: script')
+        s, k, d = mp.storage_poll()
+        assert(s == nil and k == nil and d == nil)
+    "#,
+    );
+    assert_eq!(app.take_storage_reply(), Some(StorageReply::ListFailed));
+    assert_eq!(
+        app.take_storage_reply(),
+        Some(StorageReply::Failed {
+            key: None,
+            reason: "io: host".into(),
+        })
+    );
+}
+
+#[test]
+fn storage_flush_rejects_queue_and_ledger_exhaustion_then_recovers() {
+    use mp_platform::storage::StorageReply;
+
+    let mut app = GameApp::from_scene(scene(), 42).unwrap();
+    for _ in 0..4 {
+        eval(
+            &mut app,
+            r#"
+            for _ = 1, 16 do assert(mp.storage_flush()) end
+            assert(mp.storage_flush() == false)
+        "#,
+        );
+        assert_eq!(app.take_storage_requests().count(), 16);
+    }
+    eval(&mut app, "assert(mp.storage_flush() == false)");
+    app.apply_storage_reply(StorageReply::Flushed);
+    eval(
+        &mut app,
+        r#"
+        local s, k, d = mp.storage_poll()
+        assert(s == 'flushed' and k == '' and d == nil)
+        assert(mp.storage_flush() == true)
+    "#,
+    );
+}
+
+#[test]
+fn initial_storage_is_visible_to_real_script_init_without_ticks() {
+    use mp_runtime::MemoryStorage;
+
+    let mut initial = MemoryStorage::new();
+    initial.set("script.slot", b"preloaded").unwrap();
+    let plugin = ScriptPlugin::from_source(
+        "game.luau",
+        r#"--!strict
+        return {on_init = function(state: any)
+            state.loaded = mp.storage_get('slot')
+            assert(state.loaded == 'preloaded')
+        end}
+    "#,
+        ScriptConfig::default(),
+    );
+    let mut app = GameApp::from_scene_with_initial_storage(
+        scene(),
+        42,
+        None,
+        "scenes/main.scene.json",
+        Some(&plugin),
+        initial,
+    )
+    .unwrap();
+    app.prepare_initial_frame();
+    assert_eq!(app.script_error(), None);
+    assert_eq!(app.snapshot().script_state.unwrap()["loaded"], "preloaded");
+    assert_eq!(app.tick(), 0);
+}
+
+#[test]
+fn initial_storage_init_queues_storage_request_serviced_later() {
+    use mp_platform::storage::StorageReply;
+    use mp_runtime::{MemoryStorage, StorageRequest};
+
+    let mut initial = MemoryStorage::new();
+    initial.set("script.slot", b"preloaded").unwrap();
+    let plugin = ScriptPlugin::from_source(
+        "game.luau",
+        r#"--!strict
+        return {
+            on_init = function(state: any)
+                state.loaded = mp.storage_get('slot')
+                assert(state.loaded == 'preloaded')
+                assert(mp.storage_save('next', state.loaded))
+                state.completed = false
+            end,
+            on_tick = function(state: any)
+                local status, key, detail = mp.storage_poll()
+                assert(status == 'written' and key == 'next' and detail == nil)
+                state.completed = true
+            end,
+        }
+    "#,
+        ScriptConfig::default(),
+    );
+    let mut app = GameApp::from_scene_with_initial_storage(
+        scene(),
+        42,
+        None,
+        "scenes/main.scene.json",
+        Some(&plugin),
+        initial,
+    )
+    .unwrap();
+    app.prepare_initial_frame();
+    assert_eq!(app.script_error(), None);
+    assert_eq!(app.tick(), 0);
+    let requests = app.take_storage_request_batch(16);
+    assert_eq!(
+        requests[0],
+        Some(StorageRequest::Save {
+            key: "script.next".into(),
+            value: b"preloaded".to_vec(),
+        })
+    );
+    assert!(requests[1..].iter().all(Option::is_none));
+    app.apply_storage_reply(StorageReply::Written {
+        key: "script.next".into(),
+    });
+    assert_eq!(app.tick(), 0);
+    assert_eq!(app.snapshot().script_state.unwrap()["completed"], false);
+    app.step();
+    assert_eq!(app.script_error(), None);
+    assert_eq!(app.snapshot().script_state.unwrap()["completed"], true);
+    assert_eq!(app.tick(), 1);
+}
+
+#[test]
+fn real_script_callback_self_requeues_after_host_reply_and_completes_next_turn() {
+    use mp_runtime::host_requests::drain_memory_storage;
+
+    let plugin = ScriptPlugin::from_source(
+        "game.luau",
+        r#"--!strict
+        return {
+            on_init = function(state: any)
+                state.completed = 0
+                assert(mp.storage_flush())
+            end,
+            on_tick = function(state: any)
+                local status, key, detail = mp.storage_poll()
+                assert(status == 'flushed' and key == '' and detail == nil)
+                state.completed += 1
+                if state.completed == 1 then assert(mp.storage_flush()) end
+                assert(mp.storage_poll() == nil)
+            end,
+        }
+    "#,
+        ScriptConfig::default(),
+    );
+    let mut app = GameApp::from_scene_with_plugin(scene(), 42, &plugin).unwrap();
+    app.prepare_initial_frame();
+    assert_eq!(app.script_error(), None);
+    drain_memory_storage(&mut app);
+    // Applying a host reply never invokes the real script callback inline.
+    assert_eq!(app.snapshot().script_state.unwrap()["completed"], 0);
+    assert_eq!(app.tick(), 0);
+    app.step();
+    assert_eq!(app.script_error(), None);
+    assert_eq!(app.snapshot().script_state.unwrap()["completed"], 1);
+    eval(&mut app, "assert(mp.storage_poll() == nil)");
+    drain_memory_storage(&mut app);
+    assert_eq!(app.snapshot().script_state.unwrap()["completed"], 1);
+    assert_eq!(app.tick(), 1);
+    app.step();
+    assert_eq!(app.script_error(), None);
+    assert_eq!(app.snapshot().script_state.unwrap()["completed"], 2);
+    assert_eq!(app.tick(), 2);
+    assert!(
+        app.take_storage_request_batch(16)
+            .iter()
+            .all(Option::is_none)
+    );
+    assert_eq!(app.dropped_storage_reply_count(), 0);
+}
+
+fn fifo_script_app(storage: mp_runtime::MemoryStorage, source: &str) -> GameApp {
+    let plugin = ScriptPlugin::from_source("fifo.luau", source, ScriptConfig::default());
+    GameApp::from_scene_with_initial_storage(
+        scene(),
+        42,
+        None,
+        "main.scene.json",
+        Some(&plugin),
+        storage,
+    )
+    .unwrap()
+}
+
+fn reserve_fifo_flushes(app: &mut GameApp, turns: usize) {
+    use mp_runtime::StorageRequest;
+    use mp_runtime::host_requests::MAX_STORAGE_REPLIES;
+
+    for _ in 0..turns {
+        for _ in 0..MAX_STORAGE_REPLIES - 1 {
+            assert!(app.request_storage(StorageRequest::Flush));
+        }
+        assert_eq!(
+            app.take_storage_requests().collect::<Vec<_>>(),
+            vec![StorageRequest::Flush; MAX_STORAGE_REPLIES - 1]
+        );
+    }
+}
+
+fn service_fifo_turn(app: &mut GameApp, one_slot: bool) {
+    use mp_platform::storage::StorageReply;
+    use mp_runtime::host_requests::{MAX_STORAGE_REPLIES, drain_memory_storage};
+
+    if one_slot {
+        for _ in 0..MAX_STORAGE_REPLIES - 1 {
+            app.apply_storage_reply(StorageReply::Flushed);
+        }
+        assert_eq!(app.storage_reply_slots_remaining(), 1);
+    }
+    drain_memory_storage(app);
+    if one_slot {
+        assert_eq!(app.storage_reply_slots_remaining(), 0);
+        for _ in 0..MAX_STORAGE_REPLIES - 1 {
+            assert_eq!(app.take_storage_reply(), Some(StorageReply::Flushed));
+        }
+    }
+    assert_eq!(app.dropped_storage_reply_count(), 0);
+}
+
+#[test]
+fn first_script_save_and_delete_attach_memory_before_later_service() {
+    use mp_runtime::MemoryStorage;
+
+    for one_slot in [false, true] {
+        for first_delete in [false, true] {
+            let mut initial = MemoryStorage::with_limits(1, 8, 8);
+            let (first, second, statuses, cached) = if first_delete {
+                initial.set("script.a", b"A").unwrap();
+                (
+                    "mp.storage_delete('a')",
+                    "mp.storage_save('a', 'A')",
+                    "{'deleted', 'missing', 'written', 'value'}",
+                    "'A'",
+                )
+            } else {
+                (
+                    "mp.storage_save('a', 'A')",
+                    "mp.storage_delete('a')",
+                    "{'written', 'value', 'deleted', 'missing'}",
+                    "nil",
+                )
+            };
+            let polls = if one_slot { 1 } else { 4 };
+            let first_cached = if first_delete { "nil" } else { "'A'" };
+            let source = format!(
+                r#"--!strict
+                local expected = {statuses}
+                return {{
+                    on_init = function(state: any)
+                        state.completed = 0
+                        assert({first})
+                        assert(mp.storage_get('a') == {first_cached})
+                        assert(mp.storage_load('a'))
+                        assert({second})
+                        assert(mp.storage_load('a'))
+                        assert(mp.storage_get('a') == {cached})
+                        assert(mp.storage_poll() == nil)
+                    end,
+                    on_tick = function(state: any)
+                        for _ = 1, {polls} do
+                            local s, k, d = mp.storage_poll()
+                            state.completed += 1
+                            assert(s == expected[state.completed] and k == 'a' and d == nil)
+                        end
+                        assert(mp.storage_get('a') == {cached})
+                        assert(mp.storage_poll() == nil)
+                    end,
+                }}
+                "#
+            );
+            let mut app = fifo_script_app(initial, &source);
+            if one_slot {
+                reserve_fifo_flushes(&mut app, 4);
+            }
+            app.prepare_initial_frame();
+            assert_eq!(app.script_error(), None);
+            assert_eq!(app.tick(), 0);
+            for turn in 0..if one_slot { 4 } else { 1 } {
+                service_fifo_turn(&mut app, one_slot);
+                let completed = if one_slot { turn } else { 0 };
+                assert_eq!(app.snapshot().script_state.unwrap()["completed"], completed);
+                app.step();
+                assert_eq!(app.script_error(), None);
+            }
+            assert_eq!(app.snapshot().script_state.unwrap()["completed"], 4);
+            let expected = if first_delete {
+                Some(b"A".as_slice())
+            } else {
+                None
+            };
+            assert_eq!(app.storage().get("script.a"), expected);
+            assert_eq!(app.storage().len(), usize::from(first_delete));
+            assert_eq!(app.storage().total_bytes(), usize::from(first_delete));
+            assert_eq!(app.storage().rejected_writes(), 0);
+            assert_eq!(app.take_script_storage_reply(), None);
+            assert_eq!(app.take_storage_reply(), None);
+            assert!(app.take_storage_requests().next().is_none());
+            assert_eq!(app.dropped_storage_count(), 0);
+        }
+    }
+}
+
+#[test]
+fn native_fifo_read_precedes_later_script_save_or_delete_even_under_backpressure() {
+    use mp_platform::storage::StorageReply;
+    use mp_runtime::{MemoryStorage, StorageRequest};
+
+    for one_slot in [false, true] {
+        for delete in [false, true] {
+            let (action, status, cached) = if delete {
+                ("mp.storage_delete('a')", "deleted", "nil")
+            } else {
+                ("mp.storage_save('a', 'B')", "written", "'B'")
+            };
+            let source = format!(
+                r#"--!strict
+                return {{
+                    on_init = function(state: any) assert({action}) end,
+                    on_tick = function(state: any)
+                        local s, k, d = mp.storage_poll()
+                        assert(s == '{status}' and k == 'a' and d == nil)
+                        assert(mp.storage_poll() == nil)
+                        assert(mp.storage_get('a') == {cached})
+                        state.done = true
+                    end,
+                }}
+                "#
+            );
+            let mut app = fifo_script_app(MemoryStorage::with_limits(1, 8, 8), &source);
+            if one_slot {
+                reserve_fifo_flushes(&mut app, 3);
+            }
+            assert!(app.request_storage(StorageRequest::Save {
+                key: "script.a".into(),
+                value: b"A".to_vec(),
+            }));
+            assert!(app.request_storage(StorageRequest::Read {
+                key: "script.a".into(),
+            }));
+            app.prepare_initial_frame();
+            assert_eq!(app.script_error(), None);
+            for turn in 0..if one_slot { 3 } else { 1 } {
+                service_fifo_turn(&mut app, one_slot);
+                // Native requests with script-prefixed keys have script-owned replies too.
+                if !one_slot || turn == 0 {
+                    assert_eq!(
+                        app.take_script_storage_reply(),
+                        Some(StorageReply::Written {
+                            key: "script.a".into(),
+                        })
+                    );
+                }
+                if !one_slot || turn == 1 {
+                    assert_eq!(
+                        app.take_script_storage_reply(),
+                        Some(StorageReply::Value {
+                            key: "script.a".into(),
+                            value: b"A".to_vec(),
+                        })
+                    );
+                }
+                let expected = if delete { None } else { Some(b"B".as_slice()) };
+                assert_eq!(app.storage().get("script.a"), expected);
+            }
+            app.step();
+            assert_eq!(app.script_error(), None);
+            assert_eq!(app.snapshot().script_state.unwrap()["done"], true);
+            assert!(app.request_storage(StorageRequest::Read {
+                key: "script.a".into(),
+            }));
+            service_fifo_turn(&mut app, false);
+            let expected = if delete {
+                StorageReply::Missing {
+                    key: "script.a".into(),
+                }
+            } else {
+                StorageReply::Value {
+                    key: "script.a".into(),
+                    value: b"B".to_vec(),
+                }
+            };
+            assert_eq!(app.take_script_storage_reply(), Some(expected));
+            assert_eq!(app.take_script_storage_reply(), None);
+            assert_eq!(app.take_storage_reply(), None);
+            assert_eq!(app.storage().len(), usize::from(!delete));
+            assert_eq!(app.storage().total_bytes(), usize::from(!delete));
+            assert_eq!(app.storage().rejected_writes(), 0);
+            assert!(app.take_storage_requests().next().is_none());
+            assert_eq!(app.dropped_storage_count(), 0);
+        }
+    }
+}
+
+#[test]
+fn earlier_native_quota_checks_ignore_later_optimistic_script_writes() {
+    use mp_platform::storage::StorageReply;
+    use mp_runtime::{MemoryStorage, StorageRequest};
+
+    for one_slot in [false, true] {
+        let source = r#"--!strict
+            return {
+                on_init = function(state: any) assert(mp.storage_save('a', 'B')) end,
+                on_tick = function(state: any)
+                    local s, k, d = mp.storage_poll()
+                    assert(s == 'failed' and k == 'a')
+                    assert(d == 'quota: storage holds 1 keys, limit is 1')
+                    assert(mp.storage_get('a') == 'B' and mp.storage_poll() == nil)
+                    state.done = true
+                end,
+            }
+        "#;
+        let mut app = fifo_script_app(MemoryStorage::with_limits(1, 8, 8), source);
+        if one_slot {
+            reserve_fifo_flushes(&mut app, 3);
+        }
+        for key in ["host_a", "host_b"] {
+            assert!(app.request_storage(StorageRequest::Save {
+                key: key.into(),
+                value: b"A".to_vec(),
+            }));
+        }
+        app.prepare_initial_frame();
+        assert_eq!(app.script_error(), None);
+        let mut host_replies = Vec::new();
+        for turn in 0..if one_slot { 3 } else { 1 } {
+            service_fifo_turn(&mut app, one_slot);
+            assert_eq!(app.storage().get("script.a"), Some(b"B".as_slice()));
+            if !one_slot || turn < 2 {
+                host_replies.push(app.take_storage_reply().unwrap());
+            }
+            if !one_slot {
+                host_replies.push(app.take_storage_reply().unwrap());
+            }
+        }
+        assert_eq!(
+            host_replies,
+            vec![
+                StorageReply::Written {
+                    key: "host_a".into(),
+                },
+                StorageReply::Failed {
+                    key: Some("host_b".into()),
+                    reason: "quota: storage holds 1 keys, limit is 1".into(),
+                },
+            ]
+        );
+        app.step();
+        assert_eq!(app.script_error(), None);
+        assert_eq!(app.snapshot().script_state.unwrap()["done"], true);
+        assert_eq!(app.storage().len(), 1);
+        assert_eq!(app.storage().total_bytes(), 1);
+        assert_eq!(app.storage().rejected_writes(), 3);
+        app.storage_mut().remove("script.a").unwrap();
+        assert!(app.request_storage(StorageRequest::Read {
+            key: "host_a".into(),
+        }));
+        service_fifo_turn(&mut app, false);
+        assert_eq!(
+            app.take_storage_reply(),
+            Some(StorageReply::Value {
+                key: "host_a".into(),
+                value: b"A".to_vec(),
+            })
+        );
+        assert_eq!(app.storage().get("host_a"), Some(b"A".as_slice()));
+        assert_eq!(app.storage().keys(), ["host_a"]);
+        assert_eq!(app.storage().len(), 1);
+        assert_eq!(app.storage().total_bytes(), 1);
+        assert_eq!(app.storage().rejected_writes(), 3);
+        assert_eq!(app.take_storage_reply(), None);
+        assert_eq!(app.take_script_storage_reply(), None);
+        assert!(app.take_storage_requests().next().is_none());
+        assert_eq!(app.dropped_storage_count(), 0);
+    }
+}

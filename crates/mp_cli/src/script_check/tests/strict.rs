@@ -85,6 +85,7 @@ mp.storage_save("key", "value")
 mp.storage_load("key")
 mp.storage_poll()
 mp.storage_delete("key")
+local _queued: boolean = mp.storage_flush()
 mp.log(tostring(mp.utc_secs() + mp.tick() + mp.dt()))
 mp.play_note("sine", 440, 1, 0.5, "music")
 mp.play_sfx(1)
@@ -124,7 +125,7 @@ fn scaffold_and_all_declared_calls_pass() {
         .skip(1)
         .map(|call| call.split_once('(').unwrap().0)
         .collect();
-    assert_eq!(declared.len(), 63);
+    assert_eq!(declared.len(), 64);
     assert_eq!(called, declared);
     positive(
         "scaffold_and_all_declared_calls_pass",
@@ -184,6 +185,7 @@ fn wrong_type_arity_member_and_optional_results_fail_strict_analysis() {
     for expression in [
         "mp.set_pos(1, 'wrong', 3)",
         "mp.set_pos(1, 2)",
+        "mp.storage_flush(nil)",
         "mp.not_a_bridge_member(1)",
         "mp.entity('missing') + 1",
     ] {

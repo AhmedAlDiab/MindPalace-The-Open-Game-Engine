@@ -329,12 +329,61 @@ end
 ```
 
 This is app-session RAM across scene and script reloads, **not** automatic
-snapshot state. For persistent host I/O, use `mp.storage_save(key,value)`,
-`mp.storage_load(key)`, and `mp.storage_delete(key)` (16-entry async queue;
-full-queue save/delete rolls back optimistic RAM writes), and drain host
-replies with `mp.storage_poll()` returning `(status, key, detail)` to
-distinguish failed writes from durable ones. Keep replay-relevant values in
-`state` and provide identical inputs to each run.
+snapshot state or automatic persistence: `set/get` never perform host I/O.
+For host persistence, use `mp.storage_save(key,value)`, `mp.storage_load(key)`,
+`mp.storage_delete(key)`, and the exactly zero-argument `mp.storage_flush()`.
+Flush does not turn earlier RAM-only `storage_set` calls into saves.
+Their Boolean result means **queued**, not completed; a full 16-entry request
+queue rejects work, and rejected save/delete restores the optimistic RAM value.
+Flush also returns `false` when its bounded 64-entry unkeyed ownership ledger is
+full. Poll later with `mp.storage_poll()` returning `(status, key, detail)`:
+`written`, `value`, `missing`, `deleted`, `corrupted`, `bad_payload`, or `failed`
+for keyed operations. A script-owned flush completes with `('flushed', '', nil)`
+or `('failed', '', reason)`; unrelated host List/Flush completions are not exposed
+to script polling. An empty poll returns three `nil`s. A successful browser
+flush acknowledges localStorage access, not survival of a power loss.
+
+Desktop preview and browser hosts hydrate the persisted namespace into RAM
+before plugin registration or script initialization, without advancing a tick.
+A missing namespace is empty; absent or deleted keys stay absent on restart.
+Invalid/duplicate keys, vanished listed values, corruption, read/enumeration
+errors and quota violations abort startup rather than exposing partial data
+(the browser reports boot failure through its error overlay). This hydration is
+not snapshot restoration. An unavailable browser storage accessor at startup
+selects an empty nonpersistent RAM session; later storage errors do not silently
+switch a persistent session to RAM. Default headless runs use isolated RAM and
+perform no host storage I/O; `mp sim --storage-dir` explicitly opts into disk
+and `--storage-seed` supplies deterministic inputs. Keep replay-relevant values
+in `state` and provide identical inputs to each run.
+
+**Memory-provider lifecycle.** With the existing memory constructors, the first
+accepted non-Flush request (including List) snapshots the current RAM values and
+limits into an independent provider retained for the app's lifetime. Script Save
+and Delete make their optimistic RAM change before admission, so that change is
+included in the initial snapshot. The provider then commits Save/Delete in FIFO
+order before acknowledging them; reads, lists and quota checks observe those
+commits, not later optimistic RAM edits. Later RAM writes, `clear()`, fresh or
+cloned RAM replacements, and external completions neither update nor reset this
+provider. Its captured limits remain in force even if replacement RAM has
+different limits; start a new app for a new provider snapshot.
+
+The lazy snapshot can add up to **16 MiB of value bytes**, plus key and collection
+allocations, at canonical limits; custom limits can permit more. A Flush-only
+memory session takes no snapshot; admitting and draining those requests is
+allocation-free after app construction. Flush still does not persist RAM-only
+edits.
+
+Stock desktop and persistent browser hosts use
+`GameApp::from_scene_with_external_storage` before registration/loading callbacks
+to avoid this additional copy; the browser's RAM fallback keeps memory servicing.
+Custom external hosts using older constructors still incur the lazy copy unless
+they adopt the external constructor. That constructor installs prevalidated RAM
+and marks external responsibility only: it performs no storage I/O or storage
+validation and owns no provider. The caller must own and service the external
+provider and deliver completions with `apply_storage_reply`. Accidental
+`drain_memory_storage` calls leave its queued requests untouched, even after RAM
+replacement; the marker is not a reset or a change to memory replacement
+semantics.
 
 #### 9. One-shot audio and haptics
 
@@ -552,13 +601,26 @@ components before scene load and installs `GamePlugin::audio_bank()` once.
 `request_haptic` uses a bounded queue; `take_haptics` lets hosts drain it.
 Hosts offer Back to UI first. Only unconsumed Back reaches fixed systems through
 the one-tick `back_pressed()` latch.
-`request_storage(StorageRequest)` queues persistence; Android uses EngineShim,
-desktop uses FileStorage, and replies populate `storage_mut()`. Consume each reply
-once with `take_storage_reply()`; queued Save and Read each produce a reply.
-Replies are consumed in FIFO order: each call removes the oldest available
-reply, so drain them in a loop when several operations are queued.
-`dropped_storage_reply_count()` counts rejected replies when the bounded ring is
-full. Android flushes storage on lifecycle Pause.
+`request_storage(StorageRequest)` queues host persistence; Android uses EngineShim,
+desktop uses FileStorage, and browser hosts use namespaced localStorage when
+available at startup. All share the canonical 256-key, 1 MiB-per-value and
+16 MiB-total-value-byte quotas (browser hex encoding does not double the decoded
+byte budget). Replies update RAM through the host-only `apply_storage_reply`;
+it does not invoke game callbacks inline. Never reapply a consumed reply.
+
+Service one owned bounded request snapshot per host turn using
+`take_storage_request_batch(limit)`, accounting for both
+`storage_reply_slots_remaining()` and provider-queued completions. Both request
+and reply capacities are 16. Full reply capacity defers requests in FIFO order
+instead of dispatching work whose completion would be lost. Consumers can take
+one `take_storage_reply_batch()` snapshot before handling its entries; consume
+each already-applied reply once, with script polling reserved for script-owned
+completions. The native reply APIs are general consumers, not an ownership
+firewall: do not also drain replies intended for script polling. Work queued
+by a later real game/script callback waits for the next host turn, not an
+unbounded drain-until-empty loop. `dropped_storage_reply_count()` diagnoses
+rejected replies if a host violates capacity accounting. Browser hosts pump once
+per RAF, including frames with no fixed tick. Android flushes on lifecycle Pause.
 
 `request_scene_swap(path)` swaps on `TransitionEvent::Swapped`.
 `push_scene(path)` pauses the current scene under an additive overlay;

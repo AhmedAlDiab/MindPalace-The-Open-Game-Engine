@@ -205,7 +205,9 @@ CLI supplies typed `mp` signatures on temporary copies. See the
 
 Use `mp sim my-script --ticks 600 --seed 42 --json` to establish the game's own
 baseline. Never branch simulation on device audio or haptic results. The generated
-plugin installs no audio bank. Script storage is session RAM, not a host save.
+plugin installs no audio bank. Script `storage_set/get` access session RAM only;
+`storage_save/load/delete/flush` queue host operations, whose acceptance is not
+completion. Default headless runs service isolated RAM, not desktop/browser saves.
 After a scene request, resolve entity IDs in the active scene rather than assuming
 that a true return means the new scene has loaded.
 
@@ -217,10 +219,23 @@ installs once. Data-only games use `PlayerHost::new`.
 Systems read `app.back_pressed()` during the next
 fixed tick only when UI did not consume Back. Queue haptics
 with `request_haptic`, and persistence with `request_storage(StorageRequest)`;
-hosts drain after ticks into Android EngineShim or desktop FileStorage.
-Consume each reply once through `take_storage_reply()` and inspect the app's
-memory storage view; `dropped_storage_reply_count()` reports ring overflow.
-Android flushes storage on Pause. Headless commands service storage each tick.
+hosts service Android EngineShim, desktop FileStorage or browser localStorage.
+Desktop/browser hydration happens before registration/init without a simulation
+tick; invalid persisted namespaces fail startup instead of publishing partial RAM.
+An unavailable browser accessor at startup selects nonpersistent RAM only.
+Take one bounded owned request/reply snapshot per host turn, budget pending
+provider replies against the 16 app reply slots, and defer follow-up requests
+from callbacks until the next turn. Consume each already-applied reply once;
+never pass it back to host-only `apply_storage_reply`, which invokes no callback
+inline. Native reply drains must not consume replies reserved for script polling.
+`dropped_storage_reply_count()` reports ring overflow.
+Script `storage_flush()` takes no arguments and returns queue acceptance;
+`storage_poll()` later reports `('flushed', '', nil)` or `('failed', '', reason)`
+only for script-owned flushes, preserving unrelated host List/Flush replies.
+Browser flush is a localStorage acknowledgement, not a power-loss guarantee.
+Android flushes storage on Pause. Headless commands service RAM each tick with
+no host storage I/O by default; opt into disk with `mp sim --storage-dir` and
+provide explicit `--storage-seed` inputs for reproducibility.
 Recorded replays include optional safe-area insets, rebuild authored UI on scene
 changes and update layout before routing touches. Android rejects new letterbox
 Down touches outside the canvas and clamps accepted pointer follow-ups.
@@ -232,8 +247,10 @@ Down touches outside the canvas and clamps accepted pointer follow-ups.
   systems. Android and desktop route touch/back events into the app's bounded
   event sink. Events survive render-only frames and clear after the fixed tick,
   so a click is consumed once during catch-up ticks.
-- `StorageService` is encrypted (AES-256-GCM, AndroidKeyStore) and
-  asynchronous: `read`/`save`/`delete`/`list` each produce one
+- The Android `StorageService` implementation encrypts saves with AES-256-GCM
+  and AndroidKeyStore; desktop FileStorage and browser localStorage do not
+  inherit that encryption guarantee. The service is asynchronous-shaped:
+  `read`/`save`/`delete`/`list`/`flush` each produce one
   `PlatformEvent::StorageEvent`. Decode it with `mp_platform::decode_reply`.
 - A `{"key":"slot1","error":"corrupted"}` reply marks the key; a later `save` or `delete`
   for that key clears the mark, so rewriting the value is the recovery path.

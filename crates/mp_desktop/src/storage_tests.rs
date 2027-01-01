@@ -1,6 +1,6 @@
 use super::*;
 
-fn scratch(name: &str) -> (FileStorage, PathBuf) {
+pub(super) fn scratch(name: &str) -> (FileStorage, PathBuf) {
     let dir = std::env::temp_dir().join(format!("mp-filestorage-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     (FileStorage::new(&dir), dir)
@@ -82,34 +82,18 @@ fn no_temporary_file_survives_a_save() {
 fn host_queue_round_trips_through_files_into_game_storage() {
     use mp_runtime::{GameApp, StorageRequest};
     let (storage, dir) = scratch("host-queue");
-    let scene = mp_schema::Scene {
-        version: mp_schema::SCENE_VERSION,
-        name: "storage".into(),
-        demo_motion: false,
-        canvas: mp_schema::Canvas {
-            width: 64,
-            height: 64,
-            background: [0.; 4],
-        },
-        root_entities: Vec::new(),
-        ui: None,
-        tweens: Vec::new(),
-        transitions: Vec::new(),
-        particle_emitters: Vec::new(),
-        flipbooks: Vec::new(),
-        prefabs: Default::default(),
-        instances: Vec::new(),
-    };
+    let scene = crate::storage_pump::scene();
     let mut app = GameApp::from_scene(scene, 42).unwrap();
+    let service = crate::DesktopStorageService::new(storage);
     app.request_storage(StorageRequest::Save {
         key: "slot".into(),
         value: b"data".to_vec(),
     });
     app.request_storage(StorageRequest::Read { key: "slot".into() });
-    mp_runtime::host_requests::drain_storage(&mut app, &storage);
+    crate::storage_pump::pump_storage(&mut app, &service);
     assert_eq!(app.storage().get("slot"), Some(b"data".as_slice()));
     app.request_storage(StorageRequest::Delete { key: "slot".into() });
-    mp_runtime::host_requests::drain_storage(&mut app, &storage);
+    crate::storage_pump::pump_storage(&mut app, &service);
     assert!(app.storage().get("slot").is_none());
     let _ = fs::remove_dir_all(dir);
 }
