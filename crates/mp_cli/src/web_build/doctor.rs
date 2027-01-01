@@ -48,6 +48,16 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
             }
         }
     }
+    let recommendation = required
+        .as_deref()
+        .or_else(|| {
+            path.is_none()
+                .then_some(crate::scaffold::SCAFFOLD_WASM_BINDGEN.trim_start_matches('='))
+        })
+        .map(super::bindgen::install_hint);
+    let install_suffix = recommendation
+        .map(|command| format!("; run `{command}`"))
+        .unwrap_or_default();
     let matches = match (&required, &bindgen_version) {
         (Some(req), Some(installed)) => Some(req == installed),
         _ => None,
@@ -63,13 +73,15 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
         warnings.push("wasm32-unknown-unknown Rust target is not installed".to_owned());
     }
     if let Some(message) = &bindgen_error {
-        warnings.push(format!("wasm-bindgen CLI unavailable: {message}"));
+        warnings.push(format!(
+            "wasm-bindgen CLI unavailable: {message}{install_suffix}"
+        ));
     }
     if let (Some(req), Some(installed)) = (&required, &bindgen_version)
         && req != installed
     {
         warnings.push(format!(
-            "wasm-bindgen CLI {installed} does not match required {req}"
+            "wasm-bindgen CLI {installed} does not match required {req}{install_suffix}"
         ));
     }
     let scripting_probe = super::toolchain::probe_wasi_sdk();
@@ -115,8 +127,13 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
         failure = Some(Failure::new(
             ErrorClass::Toolchain,
             format!(
-                "missing web toolchain prerequisites: {}",
-                missing.join(", ")
+                "missing web toolchain prerequisites: {}{}",
+                missing.join(", "),
+                if bindgen_version.is_none() {
+                    install_suffix.clone()
+                } else {
+                    String::new()
+                }
             ),
         ));
     } else if failure.is_none()
@@ -125,7 +142,9 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
     {
         failure = Some(Failure::new(
             ErrorClass::Bindgen,
-            format!("wasm-bindgen CLI version {installed} does not match required version {req}"),
+            format!(
+                "wasm-bindgen CLI version {installed} does not match required version {req}{install_suffix}"
+            ),
         ));
     } else if failure.is_none() && project_is_scripted && !wasi_installed {
         failure = Some(Failure::new(
@@ -188,7 +207,9 @@ pub(crate) fn run(path: Option<&Path>, json_output: bool, verbose: bool) -> Resu
 }
 
 fn probe_version() -> Result<String, String> {
-    let output = Command::new("wasm-bindgen")
+    let mut command = Command::new("wasm-bindgen");
+    super::toolchain::scrub_host_env(&mut command);
+    let output = command
         .arg("--version")
         .output()
         .map_err(|_| "wasm-bindgen CLI is not installed or not on PATH".to_owned())?;

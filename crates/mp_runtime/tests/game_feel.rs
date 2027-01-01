@@ -128,6 +128,7 @@ fn hitstop_delivers_live_and_replay_touches_once_to_fixed_and_unscaled_systems()
     assert_eq!(app.world_transform(StableId(1)).unwrap().y, 1.);
     app.set_input_script(InputScript {
         events: vec![InputEvent {
+            hover: false,
             tick: 3,
             target: None,
             target_name: None,

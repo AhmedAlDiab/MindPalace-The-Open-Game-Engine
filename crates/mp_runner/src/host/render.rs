@@ -103,13 +103,7 @@ pub(crate) fn render_frame(
             let (theme, font) = ui_style_for(app);
             let mut diagnostics =
                 ui_diagnostics_for(&tree, &theme, font, [canvas.0 as f32, canvas.1 as f32]);
-            diagnostics.dropped_gesture_count = app.dropped_gesture_count();
-            diagnostics.dropped_buffered_touches = app.dropped_buffered_touches();
-            diagnostics.dropped_stroke_events = app.dropped_stroke_events();
-            diagnostics.dropped_colliders = app.dropped_colliders();
-            diagnostics.dropped_tweens = app.dropped_tweens();
-            diagnostics.dropped_timelines = app.dropped_timelines();
-            diagnostics.dropped_anim_events = app.dropped_anim_events();
+            diagnostics.include_runtime(app);
             render_headless_ui(
                 renderer,
                 &tree,
@@ -123,6 +117,13 @@ pub(crate) fn render_frame(
             diagnostics
         })
     };
+    let ui_diag = ui_diag.or_else(|| {
+        (app.missing_text_fonts() > 0 || app.dropped_labels() > 0).then(|| {
+            let mut diagnostics = mp_runtime::ui::UiDiagnostics::default();
+            diagnostics.include_runtime(app);
+            diagnostics
+        })
+    });
     let rgba = renderer
         .read_rgba()
         .map_err(|error| RunnerError::toolchain(error.to_string()))?;

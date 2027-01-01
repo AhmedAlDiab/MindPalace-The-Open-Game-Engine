@@ -6,16 +6,23 @@ use std::process::Command;
 
 use super::error::{ErrorClass, Failure, excerpt_from};
 
+/// Exact, lock-preserving remedy for the project-resolved CLI version.
+pub(super) fn install_hint(required: &str) -> String {
+    format!("cargo install wasm-bindgen-cli --version {required} --locked")
+}
+
 pub(crate) fn verify_cli(required: &str) -> Result<String, Failure> {
-    let output = Command::new("wasm-bindgen")
-        .arg("--version")
-        .output()
-        .map_err(|_| {
-            Failure::new(
-                ErrorClass::Toolchain,
-                "wasm-bindgen CLI is not installed or not on PATH",
-            )
-        })?;
+    let mut command = Command::new("wasm-bindgen");
+    super::toolchain::scrub_host_env(&mut command);
+    let output = command.arg("--version").output().map_err(|_| {
+        Failure::new(
+            ErrorClass::Toolchain,
+            format!(
+                "wasm-bindgen CLI is not installed or not on PATH; run `{}`",
+                install_hint(required)
+            ),
+        )
+    })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -23,8 +30,9 @@ pub(crate) fn verify_cli(required: &str) -> Result<String, Failure> {
         return Err(Failure::new(
             ErrorClass::Bindgen,
             format!(
-                "wasm-bindgen --version failed with exit status {}",
-                output.status
+                "wasm-bindgen --version failed with exit status {}; run `{}`",
+                output.status,
+                install_hint(required)
             ),
         )
         .with_excerpt(excerpt));
@@ -38,7 +46,10 @@ pub(crate) fn verify_cli(required: &str) -> Result<String, Failure> {
     if installed.is_empty() {
         return Err(Failure::new(
             ErrorClass::Bindgen,
-            "could not parse the installed wasm-bindgen CLI version",
+            format!(
+                "could not parse the installed wasm-bindgen CLI version; run `{}`",
+                install_hint(required)
+            ),
         ));
     }
     if installed != required {
@@ -46,16 +57,23 @@ pub(crate) fn verify_cli(required: &str) -> Result<String, Failure> {
             ErrorClass::Bindgen,
             format!(
                 "wasm-bindgen CLI version {installed} does not match required version {required}; \
-                 run `cargo install wasm-bindgen-cli --version {required} --locked` \
-                 or download the matching prebuilt release"
+                 run `{}` or download the matching prebuilt release",
+                install_hint(required)
             ),
         ));
     }
     Ok(installed.to_owned())
 }
 
-pub(crate) fn run_bindgen(artifact: &Path, out_name: &str, stage: &Path) -> Result<u64, Failure> {
-    let output = Command::new("wasm-bindgen")
+pub(crate) fn run_bindgen(
+    artifact: &Path,
+    out_name: &str,
+    stage: &Path,
+    required: &str,
+) -> Result<u64, Failure> {
+    let mut command = Command::new("wasm-bindgen");
+    super::toolchain::scrub_host_env(&mut command);
+    let output = command
         .arg(artifact)
         .arg("--target")
         .arg("web")
@@ -68,7 +86,10 @@ pub(crate) fn run_bindgen(artifact: &Path, out_name: &str, stage: &Path) -> Resu
         .map_err(|error| {
             Failure::new(
                 ErrorClass::Toolchain,
-                format!("could not launch wasm-bindgen: {error}"),
+                format!(
+                    "could not launch wasm-bindgen: {error}; run `{}`",
+                    install_hint(required)
+                ),
             )
         })?;
     let stdout = String::from_utf8_lossy(&output.stdout);

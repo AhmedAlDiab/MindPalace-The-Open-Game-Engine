@@ -233,3 +233,118 @@ fn modal_in_scrolled_container_ignores_inherited_scroll_offset() {
     let inside_display = tree.display_rect(inside).expect("inside display");
     assert!((inside_display.y - inside_raw.y).abs() < 1e-4);
 }
+
+#[test]
+fn source_less_missing_fonts_follow_live_render_eligibility_without_a_hud() {
+    let scene = serde_json::from_str(
+        r#"{
+        "version":1,"name":"missing-font","canvas":{"width":320,"height":240},
+        "root_entities":[{"id":1,"components":{"Transform":{},"TextMsdf":{
+            "font":"fonts/unloaded.msdf.json","text":"HELLO"}}}]
+    }"#,
+    )
+    .unwrap();
+    let mut app = GameApp::from_scene(scene, 1).unwrap();
+    let id = mp_core::StableId(1);
+    let mut tree = None;
+    for _ in 0..3 {
+        app.present_headless_ui(&mut tree);
+        assert!(tree.is_none());
+        assert!(app.quads().is_empty());
+        assert_eq!(app.missing_text_fonts(), 1);
+    }
+    assert!(app.set_visible(id, false));
+    assert_eq!(app.missing_text_fonts(), 0);
+    assert!(app.set_visible(id, true));
+    assert!(app.set_text(id, ""));
+    assert_eq!(app.missing_text_fonts(), 0);
+    assert!(app.set_text(id, "HELLO"));
+    for alpha in [0.0, -1.0, f32::NAN] {
+        app.update_component::<mp_schema::TextMsdf, _>(id, |text| text.color[3] = alpha)
+            .unwrap();
+        assert_eq!(app.missing_text_fonts(), 0);
+    }
+    app.update_component::<mp_schema::TextMsdf, _>(id, |text| text.color[3] = 1.0)
+        .unwrap();
+    for scale in [0.0, f32::NAN, f32::INFINITY] {
+        for x_axis in [false, true] {
+            app.update_component::<mp_schema::Transform, _>(id, |transform| {
+                transform.scale_x = if x_axis { scale } else { 1.0 };
+                transform.scale_y = if x_axis { 1.0 } else { scale };
+            })
+            .unwrap();
+            assert_eq!(app.missing_text_fonts(), 0);
+        }
+    }
+    app.update_component::<mp_schema::Transform, _>(id, |transform| {
+        transform.scale_x = -1.0;
+        transform.scale_y = 1.0;
+    })
+    .unwrap();
+    assert_eq!(app.missing_text_fonts(), 1);
+    app.update_component::<mp_schema::TextMsdf, _>(id, |text| {
+        text.font = "fonts/dynamically-changed.msdf.json".into();
+    })
+    .unwrap();
+    assert_eq!(app.missing_text_fonts(), 1);
+    let mut diag = UiDiagnostics::default();
+    diag.include_runtime(&app);
+    assert_eq!(diag.missing_text_fonts, 1);
+    assert_eq!(diag.warnings.len(), 1);
+    assert!(diag.widgets.is_empty());
+    assert_eq!(
+        serde_json::to_value(diag.summary()).unwrap()["missing_text_fonts"],
+        1
+    );
+    assert!(app.set_visible(id, false));
+    diag.include_runtime(&app);
+    assert_eq!(diag.missing_text_fonts, 0);
+    assert!(diag.warnings.is_empty());
+}
+
+#[test]
+fn runtime_diagnostics_aggregate_once_cap_warnings_and_omit_zero_counters() {
+    let mut scene = scene_with_ui();
+    scene.root_entities = serde_json::from_value(serde_json::json!([
+        {"id":1,"components":{"Transform":{},"TextMsdf":{"font":"missing","text":"HELLO"}}},
+        {"id":2,"components":{"Transform":{},"TextMsdf":{"font":"other","text":"HELLO"}}}
+    ]))
+    .unwrap();
+    let mut app = GameApp::from_scene(scene, 1).unwrap();
+    assert!(!app.ui_set_label("play_btn", &"x".repeat(97)));
+    let mut diag = UiDiagnostics::default();
+    for _ in 0..4 {
+        diag.include_runtime(&app);
+        assert_eq!(diag.missing_text_fonts, 2);
+        assert_eq!(diag.dropped_labels, 1);
+        assert_eq!(diag.warnings.len(), 1);
+    }
+    for value in [
+        serde_json::to_value(&diag).unwrap(),
+        serde_json::to_value(diag.summary()).unwrap(),
+    ] {
+        assert_eq!(value["missing_text_fonts"], 2);
+        assert_eq!(value["dropped_labels"], 1);
+    }
+    diag.warnings = (0..15).map(|i| format!("warning {i}")).collect();
+    for _ in 0..3 {
+        diag.include_runtime(&app);
+        assert_eq!(diag.warnings.len(), 16);
+    }
+    assert_eq!(diag.summary().warnings.len(), 4);
+    diag.warnings = (0..16).map(|i| format!("warning {i}")).collect();
+    diag.include_runtime(&app);
+    assert_eq!(diag.warnings.len(), 16);
+    assert_eq!(diag.missing_text_fonts, 2);
+    app.set_visible(mp_core::StableId(1), false);
+    app.set_visible(mp_core::StableId(2), false);
+    app.reset_dropped_labels();
+    diag.include_runtime(&app);
+    for value in [
+        serde_json::to_value(&diag).unwrap(),
+        serde_json::to_value(diag.summary()).unwrap(),
+    ] {
+        assert!(value.get("missing_text_fonts").is_none());
+        assert!(value.get("dropped_labels").is_none());
+    }
+}

@@ -75,6 +75,10 @@ fn doctor_web_conflicts_and_struct() {
         error.contains("missing web toolchain prerequisites"),
         "{value}"
     );
+    assert!(
+        error.contains("cargo install wasm-bindgen-cli --version 0.2.130 --locked"),
+        "{value}"
+    );
 
     let project = temp.join("bad-project");
     base_project(&project);

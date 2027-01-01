@@ -109,6 +109,36 @@ pub(crate) fn render_single_file_html(
 ) -> String {
     let style = base_style(canvas_id);
     let boot_js = boot_error_js(canvas_id);
+    let normalize_js = r#"function normalizeKey(input) {
+  const raw = typeof input === "string" ? input :
+    (input instanceof URL ? input.href : (input && typeof input.url === "string" ? input.url : null));
+  if (raw === null) return undefined;
+  let path = raw.split(/[?#]/, 1)[0];
+  if (raw.trim() !== raw || /[\\\x00-\x20\x7f]/.test(path)) return null;
+  const absolute = /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(path);
+  if (!absolute && /^[a-z][a-z0-9+.-]*:/i.test(path)) return undefined;
+  let directory = null;
+  if (absolute || path.startsWith("/")) {
+    const doc = new URL(location.href);
+    const url = new URL(raw, doc);
+    if (!/^https?:$/.test(url.protocol) || url.origin !== doc.origin) return undefined;
+    path = path.replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, "");
+    directory = decodeURIComponent(doc.pathname.slice(0, doc.pathname.lastIndexOf("/") + 1));
+  } else {
+    path = path.replace(/^\.\//, "");
+  }
+   if (/%2f|%5c/i.test(path)) return null;
+   path = decodeURIComponent(path);
+    if (directory !== null) {
+     if (!path.startsWith(directory)) return undefined;
+      path = path.slice(directory.length);
+    }
+    const segments = path.split("/");
+    if (segments.some(s => !s || s === "." || s === "..")) return null;
+   if (/[\\:#?\x00-\x1f\x7f]/.test(path)) return null;
+  return path || null;
+}
+"#;
     format!(
         "<!doctype html>\n\
          <html lang=\"en\">\n\
@@ -136,10 +166,7 @@ pub(crate) fn render_single_file_html(
            for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);\n\
            return out;\n\
          }}\n\
-         function normalizeKey(input) {{\n\
-           const raw = typeof input === \"string\" ? input : (input && input.url ? String(input.url) : \"\");\n\
-           return raw.replace(/^\\.\\//, \"\").replace(/^\\//, \"\").split(\"?\")[0].split(\"#\")[0];\n\
-         }}\n\
+          {normalize_js}\
          function mimeFor(key) {{\n\
            if (key.endsWith(\".wasm\")) return \"application/wasm\";\n\
            if (key.endsWith(\".json\")) return \"application/json\";\n\
@@ -149,23 +176,30 @@ pub(crate) fn render_single_file_html(
            if (key.endsWith(\".ogg\")) return \"audio/ogg\";\n\
            return \"application/octet-stream\";\n\
          }}\n\
-         const wasmB64El = document.getElementById(\"mp-wasm-b64\");\n\
-         const wasmBytes = decodeB64(wasmB64El ? wasmB64El.textContent : \"\");\n\
+          try {{\n\
+          const wasmB64El = document.getElementById(\"mp-wasm-b64\");\n\
+          const compressed = decodeB64(wasmB64El ? wasmB64El.textContent : \"\");\n\
+          if (typeof DecompressionStream !== \"function\") throw new Error(\"This bundle requires native gzip DecompressionStream support\");\n\
+          const wasmBytes = new Uint8Array(await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());\n\
          const origFetch = window.fetch ? window.fetch.bind(window) : null;\n\
          window.fetch = async (input, init) => {{\n\
            let key;\n\
            try {{\n\
-             key = decodeURIComponent(normalizeKey(input));\n\
-           }} catch {{\n\
-             if (origFetch) return origFetch(input, init);\n\
-             return new Response(\"Not Found\", {{ status: 404 }});\n\
-           }}\n\
+              key = normalizeKey(input);\n\
+            }} catch {{\n\
+              key = null;\n\
+            }}\n\
+             if (key === null) return new Response(\"Not Found\", {{ status: 404 }});\n\
+             const method = String((init && init.method) || (input && input.method) || \"GET\").toUpperCase();\n\
+            if (method !== \"GET\" || key === undefined) {{\n\
+              if (origFetch) return origFetch(input, init);\n\
+              return new Response(\"Not Found\", {{ status: 404 }});\n\
+            }}\n\
            if (key === MP_WASM_KEY) return new Response(wasmBytes, {{ status: 200, headers: {{ \"content-type\": \"application/wasm\" }} }});\n\
            if (Object.prototype.hasOwnProperty.call(MP_BUNDLED_FILES, key)) {{\n\
              return new Response(decodeB64(MP_BUNDLED_FILES[key]), {{ status: 200, headers: {{ \"content-type\": mimeFor(key) }} }});\n\
            }}\n\
-           if (origFetch) return origFetch(input, init);\n\
-           return new Response(\"Not Found\", {{ status: 404 }});\n\
+            return new Response(\"Not Found\", {{ status: 404 }});\n\
          }};\n\
          window.addEventListener(\"error\", (ev) => {{\n\
            if (!document.getElementById(\"mp-web-error\")) showBootError(ev.error || ev.message);\n\
@@ -173,10 +207,9 @@ pub(crate) fn render_single_file_html(
          window.addEventListener(\"unhandledrejection\", (ev) => {{\n\
            if (!document.getElementById(\"mp-web-error\")) showBootError(ev.reason);\n\
          }});\n\
-         try {{\n\
-           const url = URL.createObjectURL(new Blob([MP_GLUE_JS], {{ type: \"text/javascript\" }}));\n\
-           const mod = await import(url);\n\
-           URL.revokeObjectURL(url);\n\
+            const url = URL.createObjectURL(new Blob([MP_GLUE_JS], {{ type: \"text/javascript\" }}));\n\
+            let mod;\n\
+            try {{ mod = await import(url); }} finally {{ URL.revokeObjectURL(url); }}\n\
            const init = mod && mod.default;\n\
            if (typeof init !== \"function\") throw new Error(\"missing default wasm init export\");\n\
            await init({{ module_or_path: wasmBytes }});\n\

@@ -283,6 +283,92 @@ fn doctor_web_success_with_fake_toolchain() {
     assert_eq!(value["project"]["ok"], true);
     assert_eq!(value["project"]["asset_count"], 2);
     assert_eq!(value["warnings"], serde_json::json!([]), "{value}");
+
+    for path in ["Cargo.toml", "Cargo.lock"] {
+        let file = project.join(path);
+        fs::write(
+            &file,
+            fs::read_to_string(&file)
+                .unwrap()
+                .replace("0.2.130", "0.2.99"),
+        )
+        .unwrap();
+    }
+    let output = run_mp(
+        None,
+        &["doctor", "--web", project.to_str().unwrap(), "--json"],
+        &envs,
+    );
+    let value = stdout_json(&output);
+    assert_eq!(output.status.code(), Some(4), "{value}");
+    assert_eq!(value["wasm_bindgen"]["required"], "0.2.99");
+    assert_eq!(value["wasm_bindgen"]["matches"], false);
+    assert!(
+        value["error"]
+            .as_str()
+            .unwrap()
+            .contains("cargo install wasm-bindgen-cli --version 0.2.99 --locked"),
+        "{value}"
+    );
+}
+
+/// Assert per-command removal in fake tools without changing the test process environment.
+fn checked_web_tool(source: &str) -> String {
+    source.replacen("fn main() {", r#"fn main() {
+    for key in ["LIBRARY_PATH", "PKG_CONFIG_PATH", "PKG_CONFIG_SYSROOT_DIR", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"] {
+        assert!(std::env::var_os(key).is_none(), "host environment leaked: {}", key);
+    }
+    for key in ["WASI_SDK_PATH", "LUAU_CXXFLAGS", "CC_wasm32_unknown_unknown", "CXX_wasm32_unknown_unknown", "AR_wasm32_unknown_unknown", "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS"] {
+        assert_eq!(std::env::var(key).unwrap(), "retained");
+    }
+"#, 1)
+}
+
+#[test]
+fn web_subprocesses_scrub_host_flags_without_clearing_target_environment() {
+    let temp = TempDir::new();
+    let project = temp.join("project");
+    base_project(&project);
+    let bin = temp.join("bin");
+    write_tool(&bin, "cargo", &checked_web_tool(FAKE_CARGO_OK));
+    write_tool(&bin, "wasm-bindgen", &checked_web_tool(FAKE_BINDGEN_OK));
+    let mut envs = vec![("PATH", path_with(&bin))];
+    for key in [
+        "LIBRARY_PATH",
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_SYSROOT_DIR",
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+    ] {
+        envs.push((key, "host".into()));
+    }
+    for key in [
+        "WASI_SDK_PATH",
+        "LUAU_CXXFLAGS",
+        "CC_wasm32_unknown_unknown",
+        "CXX_wasm32_unknown_unknown",
+        "AR_wasm32_unknown_unknown",
+        "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS",
+    ] {
+        envs.push((key, "retained".into()));
+    }
+    let output = run_mp(
+        None,
+        &["build", "web", project.to_str().unwrap(), "--json"],
+        &envs,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stdout_json(&output));
+    let sysroot = temp.join("sysroot");
+    fs::create_dir_all(sysroot.join("lib/rustlib/wasm32-unknown-unknown/lib")).unwrap();
+    write_tool(&bin, "rustc", FAKE_RUSTC);
+    write_tool(&bin, "cargo", FAKE_CARGO_VERSION);
+    envs.push(("MP_TEST_SYSROOT", sysroot.into_os_string()));
+    let output = run_mp(
+        None,
+        &["doctor", "--web", project.to_str().unwrap(), "--json"],
+        &envs,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stdout_json(&output));
 }
 
 #[test]

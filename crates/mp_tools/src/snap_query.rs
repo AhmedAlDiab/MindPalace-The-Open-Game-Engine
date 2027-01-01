@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 const ALIGN_TOL: f32 = 2.0;
+const QUERY_USAGE: &str = "usage: NAME visible|hidden|inside_canvas; A above|below|left_of|right_of|inside|overlaps|disjoint|aligned_x|aligned_y|min_gap:N B; N must be finite and >= 0";
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 /// Spatial box.
@@ -67,7 +68,11 @@ fn eval_one(raw: &str, boxes: &[SpatialBox], canvas: [f32; 2]) -> Result<QueryRe
                         && b.rect[1] + b.rect[3] <= canvas[1] + 0.5;
                     (ok, format!("rect={:?} canvas={canvas:?}", b.rect))
                 }
-                _ => return Err(format!("unknown unary predicate `{pred}` in `{raw}`")),
+                _ => {
+                    return Err(format!(
+                        "unknown unary predicate `{pred}` in `{raw}`; {QUERY_USAGE}"
+                    ));
+                }
             }
         }
         [a_name, op, b_name] => {
@@ -77,7 +82,7 @@ fn eval_one(raw: &str, boxes: &[SpatialBox], canvas: [f32; 2]) -> Result<QueryRe
         }
         _ => {
             return Err(format!(
-                "malformed query `{raw}` (expected `<name> <pred>` or `<a> <op> <b>`)"
+                "malformed query `{raw}` (expected `<name> <pred>` or `<a> <op> <b>`); {QUERY_USAGE}"
             ));
         }
     };
@@ -98,7 +103,9 @@ fn eval_binary(a: [f32; 4], b: [f32; 4], op: &str, raw: &str) -> Result<(bool, S
             .parse()
             .ok()
             .filter(|v: &f32| v.is_finite() && *v >= 0.0)
-            .ok_or_else(|| format!("invalid min_gap threshold `{gap_str}` in `{raw}`"))?;
+            .ok_or_else(|| {
+                format!("invalid min_gap threshold `{gap_str}` in `{raw}`; {QUERY_USAGE}")
+            })?;
         let gap = rect_gap(a, b);
         return Ok((
             gap >= min_gap - 1e-3,
@@ -143,7 +150,11 @@ fn eval_binary(a: [f32; 4], b: [f32; 4], op: &str, raw: &str) -> Result<(bool, S
             let d = (a_cy - b_cy).abs();
             (d <= ALIGN_TOL, format!("dy={d:.2}"))
         }
-        _ => return Err(format!("unknown binary predicate `{op}` in `{raw}`")),
+        _ => {
+            return Err(format!(
+                "unknown binary predicate `{op}` in `{raw}`; {QUERY_USAGE}"
+            ));
+        }
     })
 }
 
@@ -210,25 +221,46 @@ mod tests {
             "top aligned_x bot".into(),
             "top aligned_y side".into(),
             "top min_gap:20 bot".into(),
-            "top min_gap:21 bot".into(),
+            "top inside top".into(),
+            "top overlaps top".into(),
+            "top min_gap:0 bot".into(),
         ];
         let res = parse_and_eval_queries(&qs, &sample(), [300.0, 300.0]).unwrap();
-        for r in &res[..11] {
+        for r in &res {
             assert!(r.passed, "expected pass for {r:?}");
         }
-        assert!(!res[11].passed);
+        for query in ["top min_gap:21 bot", "top inside bot", "top overlaps bot"] {
+            let res = parse_and_eval_queries(&[query.into()], &sample(), [300.0, 300.0]).unwrap();
+            assert!(!res[0].passed);
+        }
     }
 
     #[test]
     fn rejects_malformed_and_unknown_queries() {
         let boxes = sample();
-        assert!(parse_and_eval_queries(&["onlyone".into()], &boxes, [300.0, 300.0]).is_err());
-        assert!(
-            parse_and_eval_queries(&["missing visible".into()], &boxes, [300.0, 300.0]).is_err()
-        );
-        assert!(parse_and_eval_queries(&["top bogus bot".into()], &boxes, [300.0, 300.0]).is_err());
-        assert!(
-            parse_and_eval_queries(&["top min_gap:-1 bot".into()], &boxes, [300.0, 300.0]).is_err()
-        );
+        for query in [
+            "",
+            "onlyone",
+            "top above bot extra",
+            "top bogus",
+            "top bogus bot",
+        ] {
+            let error =
+                parse_and_eval_queries(&[query.into()], &boxes, [300.0, 300.0]).unwrap_err();
+            assert!(error.ends_with(QUERY_USAGE), "{error}");
+        }
+        let error = parse_and_eval_queries(&["missing visible".into()], &boxes, [300.0, 300.0])
+            .unwrap_err();
+        assert_eq!(error, "unknown query target `missing`");
+    }
+
+    #[test]
+    fn rejects_invalid_gap_thresholds_with_usage() {
+        for threshold in ["-1", "NaN", "inf", "-inf", "infinity", "1e99", "", "nope"] {
+            let query = format!("top min_gap:{threshold} bot");
+            let error = parse_and_eval_queries(&[query], &sample(), [300.0, 300.0]).unwrap_err();
+            assert!(error.starts_with("invalid min_gap threshold"), "{error}");
+            assert!(error.ends_with(QUERY_USAGE), "{error}");
+        }
     }
 }

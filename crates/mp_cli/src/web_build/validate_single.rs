@@ -6,6 +6,19 @@ const WASM_MAGIC_HEADER: &[u8; 8] = b"\0asm\x01\0\0\0";
 
 /// Validate an inlined single-file `index.html` web bundle and return declared asset count.
 pub(super) fn validate_single_file(html: &str, errors: &mut Vec<String>) -> usize {
+    let glue = html
+        .split_once("const MP_GLUE_JS = ")
+        .and_then(|(_, rest)| {
+            let mut values = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+            let glue = values.next()?.ok()?;
+            rest[values.byte_offset()..]
+                .trim_start_matches([' ', '\t', '\r', '\n'])
+                .starts_with(';')
+                .then_some(glue)
+        });
+    if glue.is_none() {
+        errors.push("index.html: missing or invalid MP_GLUE_JS JSON string".to_owned());
+    }
     match html
         .split_once("id=\"mp-wasm-b64\"")
         .and_then(|(_, rest)| rest.split_once('>'))
@@ -20,18 +33,20 @@ pub(super) fn validate_single_file(html: &str, errors: &mut Vec<String>) -> usiz
             None => {
                 errors.push("index.html: invalid base64 for inlined wasm payload".to_owned());
             }
-            Some(bytes) if !bytes.starts_with(WASM_MAGIC_HEADER) => {
-                errors.push(
-                    "index.html: inlined wasm payload missing valid \\0asm v1 magic header"
-                        .to_owned(),
-                );
-            }
             Some(bytes) => {
-                let js_text = html
-                    .split_once("const MP_GLUE_JS = ")
-                    .map(|(_, rest)| rest)
-                    .unwrap_or("");
-                if let Err(msg) = super::wasi_scan::verify_no_wasi_imports(&bytes, js_text) {
+                let bytes = match decode_wasm(&bytes, super::single_file::MAX_INLINE_WASM_BYTES) {
+                    Ok(bytes) => bytes,
+                    Err(message) => {
+                        errors.push(format!("index.html: {message}"));
+                        Vec::new()
+                    }
+                };
+                if !bytes.is_empty()
+                    && let Err(msg) = super::wasi_scan::verify_no_wasi_imports(
+                        &bytes,
+                        glue.as_deref().unwrap_or(""),
+                    )
+                {
                     errors.push(msg);
                 }
             }
@@ -52,6 +67,11 @@ pub(super) fn validate_single_file(html: &str, errors: &mut Vec<String>) -> usiz
             return 0;
         }
     };
+    if let Some(glue) = &glue
+        && let Err(message) = super::inline_modules::validate_glue(glue, &files)
+    {
+        errors.push(format!("index.html: {message}"));
+    }
     let Some(manifest_b64) = files.get(mp_web::DEFAULT_MANIFEST_PATH) else {
         errors.push("index.html: single-file bundle missing inlined mp_web.json".to_owned());
         return 0;
@@ -81,7 +101,25 @@ pub(super) fn validate_single_file(html: &str, errors: &mut Vec<String>) -> usiz
     manifest.assets.len()
 }
 
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
+/// Decode canonical gzip, accepting only magic-identified legacy raw v1 payloads.
+fn decode_wasm(bytes: &[u8], max_bytes: usize) -> Result<Vec<u8>, String> {
+    if bytes.starts_with(WASM_MAGIC_HEADER) {
+        if bytes.len() > max_bytes {
+            return Err("inlined wasm exceeds decoded size limit".to_owned());
+        }
+        return Ok(bytes.to_vec());
+    }
+    let decoded = mp_tools::wasm_gzip::decode(bytes, max_bytes).map_err(|error| {
+        format!("invalid gzip wasm payload (requires valid \\0asm v1 magic header): {error}")
+    })?;
+    if !decoded.starts_with(WASM_MAGIC_HEADER) {
+        return Err("inlined wasm payload missing valid \\0asm v1 magic header".to_owned());
+    }
+    Ok(decoded)
+}
+
+/// Decode bundle payloads; inline modules additionally enforce canonical encoding.
+pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let val = |b: u8| -> Option<u8> {
         match b {
             b'A'..=b'Z' => Some(b - b'A'),
@@ -123,7 +161,7 @@ mod tests {
         let scene_b64 = super::super::single_file::encode_base64(b"{}");
         format!(
             "<script id=\"mp-wasm-b64\" type=\"text/plain\">{wasm_b64}</script>\n\
-             <script>const MP_BUNDLED_FILES = {{\"{}\": \"{manifest_b64}\", \"scenes/main.scene.json\": \"{scene_b64}\"}};\n</script>",
+             <script>const MP_GLUE_JS = \"\";\nconst MP_BUNDLED_FILES = {{\"{}\": \"{manifest_b64}\", \"scenes/main.scene.json\": \"{scene_b64}\"}};\n</script>",
             mp_web::DEFAULT_MANIFEST_PATH
         )
     }
@@ -148,6 +186,73 @@ mod tests {
         assert!(
             bad_magic_errors.iter().any(|e| e.contains("magic header")),
             "{bad_magic_errors:?}"
+        );
+    }
+
+    #[test]
+    fn glue_assignment_requires_json_string_and_terminator() {
+        let wasm = super::super::single_file::encode_base64(WASM_MAGIC_HEADER);
+        let html = html_with_wasm(&wasm);
+        for glue in [
+            "",
+            "export default function init() {}",
+            "const x = ';\\\"\\\\n';\n",
+        ] {
+            let json = serde_json::to_string(glue).unwrap();
+            for whitespace in ["", " \t\r\n"] {
+                let assignment = format!("const MP_GLUE_JS = {json}{whitespace};");
+                let fixture = html.replace("const MP_GLUE_JS = \"\";", &assignment);
+                let mut errors = Vec::new();
+                validate_single_file(&fixture, &mut errors);
+                assert!(errors.is_empty(), "{assignment}: {errors:?}");
+            }
+        }
+        for expression in [
+            "\"\" + \"import('./another.js')\";",
+            "\"\"",
+            "\"\" * 2;",
+            "\"\" /* comment */;",
+            "\"\" // comment\n;",
+            "42;",
+        ] {
+            let assignment = format!("const MP_GLUE_JS = {expression}");
+            let fixture = html.replace("const MP_GLUE_JS = \"\";", &assignment);
+            let mut errors = Vec::new();
+            validate_single_file(&fixture, &mut errors);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e == "index.html: missing or invalid MP_GLUE_JS JSON string"),
+                "{assignment}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gzip_validation_checks_corruption_expansion_and_compressed_wasi() {
+        let gzip = mp_tools::wasm_gzip::encode(WASM_MAGIC_HEADER).unwrap();
+        assert_eq!(decode_wasm(&gzip, 8).unwrap(), WASM_MAGIC_HEADER);
+        assert_eq!(
+            decode_wasm(WASM_MAGIC_HEADER, 8).unwrap(),
+            WASM_MAGIC_HEADER
+        );
+        assert!(decode_wasm(&gzip, 7).is_err());
+        assert!(decode_wasm(WASM_MAGIC_HEADER, 7).is_err());
+        for index in [0, 10, gzip.len() - 8, gzip.len() - 1] {
+            let mut corrupt = gzip.clone();
+            corrupt[index] ^= 1;
+            assert!(decode_wasm(&corrupt, 1024).is_err());
+        }
+        assert!(decode_wasm(&gzip[..gzip.len() - 1], 1024).is_err());
+        let mut wasm = WASM_MAGIC_HEADER.to_vec();
+        wasm.extend_from_slice(b"\x02\x24\x01\x16wasi_snapshot_preview1\x09proc_exit\x00\x00");
+        let gzip = mp_tools::wasm_gzip::encode(&wasm).unwrap();
+        let b64 = super::super::single_file::encode_base64(&gzip);
+        let mut errors = Vec::new();
+        validate_single_file(&html_with_wasm(&b64), &mut errors);
+        assert!(
+            errors.iter().any(|error| error.contains("proc_exit")),
+            "{errors:?}"
         );
     }
 }

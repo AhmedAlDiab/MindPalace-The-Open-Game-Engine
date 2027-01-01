@@ -57,6 +57,25 @@ fn run_doctor_json(path: &std::ffi::OsStr) -> serde_json::Value {
         4
     };
     assert_eq!(out.status.code(), Some(expected_exit), "{value}");
+    let gpu = value["gpu"].as_object().expect("GPU diagnostic object");
+    if let Some(error) = gpu.get("error") {
+        assert!(error.as_str().is_some_and(|text| !text.is_empty()));
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["exit_code"], 4);
+    } else {
+        assert_eq!(gpu.len(), 7, "{value}");
+        for key in [
+            "name",
+            "backend",
+            "device_type",
+            "driver",
+            "driver_info",
+            "vendor",
+            "device",
+        ] {
+            assert!(gpu.contains_key(key), "{value}");
+        }
+    }
     value
 }
 
@@ -68,6 +87,21 @@ fn doctor_warnings(value: &serde_json::Value) -> String {
         .filter_map(|warning| warning.as_str())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[test]
+fn doctor_gpu_marker_with_cli_arguments_keeps_parent_json_and_exit_parity() {
+    let output = Command::new(mp())
+        .env("MP_PRIVATE_DOCTOR_GPU_WORKER", "1")
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(4), "{value}");
+    assert_eq!(value["ok"], false);
+    assert_eq!(value["exit_code"], 4);
+    assert!(value["gpu"]["error"].as_str().unwrap().contains("reserved"));
+    assert_eq!(value["gpu"].as_object().unwrap().len(), 1);
 }
 
 #[test]

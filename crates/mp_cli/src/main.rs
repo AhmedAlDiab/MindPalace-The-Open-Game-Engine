@@ -43,6 +43,7 @@ mod diagnostic;
 mod diagnostic_json;
 mod diff;
 mod diff_command;
+mod doctor_gpu;
 mod doctor_linux;
 mod doctor_timing;
 mod elf_align;
@@ -1919,6 +1920,9 @@ fn run_compiled_no_build_with_profile(
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = doctor_gpu::worker_entry() {
+        return code;
+    }
     manifest::begin_command();
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -4284,13 +4288,7 @@ fn cmd_snap(
             font,
             [canvas_width as f32, canvas_height as f32],
         );
-        diagnostics.dropped_gesture_count = app.dropped_gesture_count();
-        diagnostics.dropped_buffered_touches = app.dropped_buffered_touches();
-        diagnostics.dropped_stroke_events = app.dropped_stroke_events();
-        diagnostics.dropped_colliders = app.dropped_colliders();
-        diagnostics.dropped_tweens = app.dropped_tweens();
-        diagnostics.dropped_timelines = app.dropped_timelines();
-        diagnostics.dropped_anim_events = app.dropped_anim_events();
+        diagnostics.include_runtime(&app);
         ui_diag = Some(diagnostics);
         mp_runtime::ui::render_headless_ui(
             &mut renderer,
@@ -4302,6 +4300,11 @@ fn cmd_snap(
             viewport,
             app.safe_area(),
         );
+    }
+    if ui_diag.is_none() && (app.missing_text_fonts() > 0 || app.dropped_labels() > 0) {
+        let mut diagnostics = mp_runtime::ui::UiDiagnostics::default();
+        diagnostics.include_runtime(&app);
+        ui_diag = Some(diagnostics);
     }
     let mut rgba = renderer
         .read_rgba()
@@ -4342,7 +4345,7 @@ fn cmd_snap(
             stats.non_background, stats.distinct_colours
         );
         if json_output {
-            print_json(&json!({
+            let mut value = json!({
                 "ok": false,
                 "exit_code": EXIT_VALIDATION,
                 "scene": scene_path.display().to_string(),
@@ -4352,7 +4355,21 @@ fn cmd_snap(
                 "non_background_pixels": stats.non_background,
                 "distinct_colours": stats.distinct_colours,
                 "error": message,
-            }));
+            });
+            if let Some(diag) = &ui_diag
+                && (diag.missing_text_fonts > 0 || diag.dropped_labels > 0)
+            {
+                value["ui"] = if verbose {
+                    serde_json::to_value(diag).expect("ui diagnostics serialise")
+                } else {
+                    serde_json::to_value(diag.summary()).expect("ui summary serialises")
+                };
+            }
+            if verbose {
+                print_json_verbose(&value);
+            } else {
+                print_json(&value);
+            }
             return Ok(EXIT_VALIDATION);
         }
         return Err(CliError::validation(message));
@@ -4975,21 +4992,7 @@ fn cmd_doctor(options: DoctorOptions<'_>) -> Result<u8, CliError> {
         .or_else(|| std::env::var("ANDROID_SDK_ROOT").ok());
     let android_ndk = android_toolchain::ndk().map(|path| path.to_string_lossy().into_owned());
 
-    let gpu = match HeadlessRenderer::new(8, 8) {
-        Ok(renderer) => {
-            let info = renderer.adapter_info();
-            json!({
-                "name": info.name,
-                "backend": info.backend,
-                "device_type": info.device_type,
-                "driver": info.driver,
-                "driver_info": info.driver_info,
-                "vendor": info.vendor,
-                "device": info.device,
-            })
-        }
-        Err(error) => json!({ "error": error.to_string() }),
-    };
+    let gpu = doctor_gpu::probe();
 
     let ok = gpu.get("error").is_none() && rustc.is_some() && cargo.is_some();
     let engine = crate::engine_path::resolve_engine_root(engine_flag);

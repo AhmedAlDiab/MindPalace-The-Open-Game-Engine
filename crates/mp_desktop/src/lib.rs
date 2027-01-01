@@ -1620,6 +1620,7 @@ fn capture_recorded_input(state: &mut PreviewState) {
 
 fn recorded_input(tick: u64, touch: mp_runtime::TouchEvent) -> InputEvent {
     InputEvent {
+        hover: false,
         tick,
         target: None,
         target_name: None,

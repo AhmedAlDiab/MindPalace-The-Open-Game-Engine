@@ -92,7 +92,16 @@ fn snap_query_rejects_malformed_and_unknown_targets_with_json_envelope() {
     let dir = fixture_dir("snap-query-err");
     let scene = dir.join("scene.json");
     write(&scene, query_scene());
-    for bad in ["just_one_token", "nonexistent visible"] {
+    for bad in [
+        "just_one_token",
+        "nonexistent visible",
+        "hero nearby",
+        "hero beside top_btn",
+        "hero min_gap:-1 top_btn",
+        "hero min_gap:NaN top_btn",
+        "hero min_gap:inf top_btn",
+        "hero min_gap: top_btn",
+    ] {
         let out = run(&[
             "snap",
             "--scene",
@@ -105,6 +114,21 @@ fn snap_query_rejects_malformed_and_unknown_targets_with_json_envelope() {
         assert_eq!(out.status.code(), Some(1), "{bad}: {json}");
         assert_eq!(json["ok"], false, "{bad}: {json}");
         assert_eq!(json["exit_code"], 1, "{bad}: {json}");
+        let error = json["error"].as_str().expect("error message");
+        if bad == "nonexistent visible" {
+            assert!(
+                error.contains("unknown query target `nonexistent`"),
+                "{json}"
+            );
+        } else {
+            for grammar in [
+                "visible|hidden|inside_canvas",
+                "above|below|left_of|right_of|inside|overlaps|disjoint|aligned_x|aligned_y|min_gap:N",
+                "finite and >= 0",
+            ] {
+                assert!(error.contains(grammar), "{bad}: {json}");
+            }
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

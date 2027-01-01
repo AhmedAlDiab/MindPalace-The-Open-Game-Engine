@@ -14,9 +14,24 @@ use super::error::{ErrorClass, Failure};
 pub(crate) const MAX_SINGLE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Default maximum permitted size for a `--playable` HTML bundle (`5 MiB`).
 pub(crate) const PLAYABLE_DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024;
+/// Maximum expanded WASM payload accepted by inline producers and validators.
+pub(super) const MAX_INLINE_WASM_BYTES: usize = 64 * 1024 * 1024;
 const WASI_IMPORT: &[u8] = b"wasi_snapshot_preview1";
 
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Reject expanded inline WASM above the shared safety cap before compression.
+pub(super) fn check_inline_wasm_size(bytes: u64) -> Result<(), Failure> {
+    if bytes > MAX_INLINE_WASM_BYTES as u64 {
+        return Err(Failure::new(
+            ErrorClass::Publish,
+            format!(
+                "expanded inline WASM ({bytes} B) exceeds safety limit ({MAX_INLINE_WASM_BYTES} B)"
+            ),
+        ));
+    }
+    Ok(())
+}
 
 /// Encode `input` as standard RFC 4648 base64.
 pub(crate) fn encode_base64(input: &[u8]) -> String {
@@ -140,17 +155,85 @@ pub(crate) fn bundle_stage(
             "--playable bundle must not import wasi_snapshot_preview1",
         ));
     }
-    let wasm_b64 = encode_base64(&wasm_bytes);
+    check_inline_wasm_size(wasm_bytes.len() as u64)?;
+    let inspection = super::inline_modules::strip_lexed_comments(&js_text);
+    if inspection.contains("\"//") || inspection.contains("'//") {
+        return Err(Failure::new(
+            ErrorClass::Publish,
+            "bindgen glue contains disallowed protocol-relative URL",
+        ));
+    }
+    if playable_max_bytes.is_some() {
+        if super::validate::has_external_url(&inspection) {
+            let stripped = super::url_scan::strip_js_css_comments(&js_text);
+            let detail = super::url_scan::first_external_url_snippet(&stripped)
+                .map(|s| format!(": `{s}`"))
+                .unwrap_or_default();
+            return Err(Failure::new(
+                ErrorClass::Publish,
+                format!(
+                    "--playable bundle must not contain external http:// or https:// URLs{detail}"
+                ),
+            ));
+        }
+        for (key, bytes) in &files {
+            if super::url_scan::is_license_asset(key) {
+                continue;
+            }
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                let lower = key.to_ascii_lowercase();
+                let (found, scan_text) = if lower.ends_with(".js") || lower.ends_with(".css") {
+                    let s = super::url_scan::strip_js_css_comments(text);
+                    let found = if lower.ends_with(".css") {
+                        super::url_scan::contains_external_url_in_css(text)
+                    } else {
+                        super::url_scan::contains_external_url_in_js(text)
+                    };
+                    (found, s)
+                } else {
+                    let t = text.to_ascii_lowercase();
+                    (
+                        t.contains("http://") || t.contains("https://"),
+                        text.to_owned(),
+                    )
+                };
+                if found {
+                    let detail = super::url_scan::first_external_url_snippet(&scan_text)
+                        .map(|s| format!(": `{s}`"))
+                        .unwrap_or_default();
+                    return Err(Failure::new(
+                        ErrorClass::Publish,
+                        format!(
+                            "--playable asset `{key}` must not contain external http:// or https:// URLs{detail}"
+                        ),
+                    ));
+                }
+            }
+        }
+    } else {
+        portal.verify_external_urls(&inspection)?;
+    }
+    drop(inspection);
+    let rewritten = super::inline_modules::rewrite_glue(&js_text, &files).map_err(|message| {
+        Failure::new(
+            ErrorClass::Publish,
+            format!("could not inline bindgen module: {message}"),
+        )
+    })?;
+    let compressed = mp_tools::wasm_gzip::encode(&wasm_bytes).map_err(|error| {
+        Failure::new(ErrorClass::Publish, format!("could not gzip wasm: {error}"))
+    })?;
+    let wasm_b64 = encode_base64(&compressed);
     let mut asset_map = BTreeMap::new();
     for (key, bytes) in &files {
         asset_map.insert(key.clone(), encode_base64(bytes));
     }
     let assets_json = serde_json::to_string(&asset_map)
         .map_err(|e| Failure::new(ErrorClass::Publish, format!("serialize assets: {e}")))?;
-    let js_json = serde_json::to_string(&escape_script_tag(&js_text))
-        .map_err(|e| Failure::new(ErrorClass::Publish, format!("serialize JS glue: {e}")))?;
+    let js_json = serde_json::to_string(&rewritten)
+        .map_err(|e| Failure::new(ErrorClass::Publish, format!("serialize JS glue: {e}")))?
+        .replace('<', "\\u003c");
     let canvas_id = mp_web::DEFAULT_CANVAS_ID;
-
     let portal_inline = {
         let mut s = String::new();
         if playable_max_bytes.is_none() {
@@ -172,50 +255,7 @@ pub(crate) fn bundle_stage(
         &wasm_key,
         &js_json,
     );
-
     if playable_max_bytes.is_some() {
-        if super::url_scan::contains_external_url_in_js(&js_text) {
-            let stripped = super::url_scan::strip_js_css_comments(&js_text);
-            let detail = super::url_scan::first_external_url_snippet(&stripped)
-                .map(|s| format!(": `{s}`"))
-                .unwrap_or_default();
-            return Err(Failure::new(
-                ErrorClass::Publish,
-                format!(
-                    "--playable bundle must not contain external http:// or https:// URLs{detail}"
-                ),
-            ));
-        }
-        for (key, bytes) in &files {
-            if super::url_scan::is_license_asset(key) {
-                continue;
-            }
-            if let Ok(text) = std::str::from_utf8(bytes) {
-                let lower = key.to_ascii_lowercase();
-                let (found, scan_text) = if lower.ends_with(".js") || lower.ends_with(".css") {
-                    let s = super::url_scan::strip_js_css_comments(text);
-                    let sl = s.to_ascii_lowercase();
-                    (sl.contains("http://") || sl.contains("https://"), s)
-                } else {
-                    let t = text.to_ascii_lowercase();
-                    (
-                        t.contains("http://") || t.contains("https://"),
-                        text.to_owned(),
-                    )
-                };
-                if found {
-                    let detail = super::url_scan::first_external_url_snippet(&scan_text)
-                        .map(|s| format!(": `{s}`"))
-                        .unwrap_or_default();
-                    return Err(Failure::new(
-                        ErrorClass::Publish,
-                        format!(
-                            "--playable asset `{key}` must not contain external http:// or https:// URLs{detail}"
-                        ),
-                    ));
-                }
-            }
-        }
         let cleaned_html = super::url_scan::strip_html_comments_and_script_comments(&html);
         if cleaned_html.contains("http://") || cleaned_html.contains("https://") {
             let detail = super::url_scan::first_external_url_snippet(&cleaned_html)
@@ -296,4 +336,25 @@ pub(crate) fn bundle_stage(
         )
     })?;
     Ok(total_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_wasm_size_guard_accepts_cap_and_rejects_larger_counts() {
+        let cap = MAX_INLINE_WASM_BYTES as u64;
+        assert!(check_inline_wasm_size(cap - 1).is_ok());
+        assert!(check_inline_wasm_size(cap).is_ok());
+        for bytes in [cap + 1, u64::MAX] {
+            let failure = check_inline_wasm_size(bytes).unwrap_err();
+            assert_eq!(failure.class, ErrorClass::Publish);
+            assert_eq!(failure.class.exit_code(), 4);
+            assert_eq!(
+                failure.message,
+                format!("expanded inline WASM ({bytes} B) exceeds safety limit (67108864 B)")
+            );
+        }
+    }
 }

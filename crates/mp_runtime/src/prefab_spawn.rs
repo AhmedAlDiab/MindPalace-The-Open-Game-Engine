@@ -61,7 +61,7 @@ impl GameApp {
         }
         if let Some(text) = &components.text_msdf {
             check_active_reference(&text.font).ok()?;
-            let font = self.fonts.get(&text.font)?;
+            let font = self.font_asset(&text.font)?;
             if !font_supports_text(&font.meta, &text.text) {
                 return None;
             }

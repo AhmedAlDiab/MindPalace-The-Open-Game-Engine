@@ -11,6 +11,7 @@ mod error;
 mod fs_walk;
 mod gzip;
 mod html;
+mod inline_modules;
 mod manifest_gen;
 mod out_path;
 mod package;
@@ -276,7 +277,15 @@ fn stage_and_publish(
     ),
     Failure,
 > {
-    let wasm_bytes = bindgen::run_bindgen(&artifact.path, &plan.out_name, stage)?;
+    let wasm_bytes = bindgen::run_bindgen(
+        &artifact.path,
+        &plan.out_name,
+        stage,
+        &plan.required_bindgen,
+    )?;
+    if single_file {
+        single_file::check_inline_wasm_size(wasm_bytes)?;
+    }
     let mut metrics = publish::finish_stage(
         stage,
         &plan.root,

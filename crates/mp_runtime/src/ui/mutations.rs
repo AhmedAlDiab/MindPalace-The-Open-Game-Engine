@@ -223,16 +223,23 @@ impl GameApp {
         &mut self.ui_mutations
     }
 
-    /// UI set label.
+    /// Queue a label, rejecting and counting strings over the UTF-8 byte limit.
     pub fn ui_set_label(&mut self, name: &str, text: &str) -> bool {
         if text.len() > super::widgets::MAX_LABEL_BYTES {
-            log::warn!(
-                "ui_set_label({name:?}): label ({} B) exceeds {} B limit and will be truncated",
-                text.len(),
-                super::widgets::MAX_LABEL_BYTES
-            );
+            self.dropped_labels = self.dropped_labels.saturating_add(1);
+            return false;
         }
         self.ui_mutations.set_label(name, text)
+    }
+
+    /// Number of oversized label writes rejected since the last reset or scene change.
+    pub fn dropped_labels(&self) -> u32 {
+        self.dropped_labels
+    }
+
+    /// Reset the oversized-label counter without changing queued writes.
+    pub fn reset_dropped_labels(&mut self) {
+        self.dropped_labels = 0;
     }
 
     /// UI set toggle.

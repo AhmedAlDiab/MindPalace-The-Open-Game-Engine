@@ -238,7 +238,8 @@ fn check_asset(root: &Path, rel: &str, errors: &mut Vec<String>) {
     }
 }
 
-fn has_external_url(text: &str) -> bool {
+/// Detect HTTP(S) and quoted protocol-relative URLs in already-inspected text.
+pub(super) fn has_external_url(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("http://")
         || lower.contains("https://")

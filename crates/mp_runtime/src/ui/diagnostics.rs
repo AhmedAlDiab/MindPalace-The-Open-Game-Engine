@@ -46,6 +46,12 @@ pub struct UiWidgetDiag {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct UiDiagnostics {
     #[serde(skip_serializing_if = "is_zero")]
+    /// Currently drawable text entities with unresolved explicit fonts.
+    pub missing_text_fonts: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Oversized runtime label writes rejected since reset or scene change.
+    pub dropped_labels: u32,
+    #[serde(skip_serializing_if = "is_zero")]
     /// Dropped colliders.
     pub dropped_colliders: u32,
     #[serde(skip_serializing_if = "is_zero")]
@@ -116,6 +122,12 @@ pub const MAX_SUMMARY_WARNINGS: usize = 4;
 /// from ~26 KB to a few hundred bytes without hiding *how many* widgets failed.
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct UiSummary {
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Currently drawable text entities with unresolved explicit fonts.
+    pub missing_text_fonts: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    /// Oversized runtime label writes rejected since reset or scene change.
+    pub dropped_labels: u32,
     #[serde(skip_serializing_if = "is_zero")]
     /// Dropped colliders.
     pub dropped_colliders: u32,
@@ -190,6 +202,29 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl UiDiagnostics {
+    /// Refresh runtime counters and one aggregate missing-font warning in place.
+    /// Repeated enrichment never duplicates the warning; the warning cap remains 16.
+    pub fn include_runtime(&mut self, app: &crate::GameApp) {
+        self.dropped_colliders = app.dropped_colliders();
+        self.dropped_anim_events = app.dropped_anim_events();
+        self.dropped_tweens = app.dropped_tweens();
+        self.dropped_timelines = app.dropped_timelines();
+        self.dropped_gesture_count = app.dropped_gesture_count();
+        self.dropped_mutations = app.ui_mutations().dropped();
+        self.dropped_buffered_touches = app.dropped_buffered_touches();
+        self.dropped_stroke_events = app.dropped_stroke_events();
+        self.missing_text_fonts = app.missing_text_fonts();
+        self.dropped_labels = app.dropped_labels();
+        const PREFIX: &str = "unresolved text fonts: ";
+        self.warnings.retain(|warning| !warning.starts_with(PREFIX));
+        if self.missing_text_fonts > 0 && self.warnings.len() < 16 {
+            self.warnings.push(format!(
+                "{PREFIX}{} drawable text entity(s)",
+                self.missing_text_fonts
+            ));
+        }
+    }
+
     /// Build the default summary envelope.
     pub fn summary(&self) -> UiSummary {
         self.summary_with(MAX_PROBLEMS, MAX_SUMMARY_WARNINGS)
@@ -203,6 +238,8 @@ impl UiDiagnostics {
             .filter(|widget| widget.truncated || widget.overflowed || widget.out_of_bounds);
         let problem_count = failing.clone().count();
         UiSummary {
+            missing_text_fonts: self.missing_text_fonts,
+            dropped_labels: self.dropped_labels,
             dropped_colliders: self.dropped_colliders,
             dropped_anim_events: self.dropped_anim_events,
             dropped_tweens: self.dropped_tweens,

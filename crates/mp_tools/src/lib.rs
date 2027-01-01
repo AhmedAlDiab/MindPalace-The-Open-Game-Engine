@@ -40,6 +40,7 @@ pub mod snap_matrix;
 pub mod snap_perception;
 pub mod snap_query;
 pub mod spine_inspect;
+pub mod wasm_gzip;
 
 pub use assets::validate_scene_assets;
 pub use atlas_dir::bake_atlas_directory;

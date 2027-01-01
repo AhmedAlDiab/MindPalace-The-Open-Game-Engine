@@ -4,6 +4,64 @@ use super::{UiTree, image::resolve_images};
 use crate::GameApp;
 
 impl GameApp {
+    /// Return logical visibility from the last committed presentation, not pending writes.
+    /// Before the first presentation this reflects authored state. Missing or empty
+    /// names are false; hidden ancestors and closed modals hide their descendants.
+    /// Disabled state, alpha, viewport bounds, and hit-test eligibility are ignored.
+    /// Only `present_ui` or `present_headless_ui`, not `sync_ui` or read-only
+    /// snapshots, commits queued visibility and modal changes.
+    pub fn ui_is_visible(&self, name: &str) -> bool {
+        if name.is_empty() {
+            return false;
+        }
+        self.ui_visibility
+            .iter()
+            .find(|(key, _)| key.as_str() == name)
+            .map(|(_, visible)| *visible)
+            .or_else(|| {
+                self.ui_badges
+                    .iter()
+                    .find(|badge| badge.name() == name)
+                    .map(|badge| badge.is_visible())
+            })
+            .unwrap_or(false)
+    }
+
+    /// Rebuild the authored-name cache only at cold, committed scene boundaries.
+    pub(crate) fn reset_ui_visibility(&mut self) {
+        let tree = self
+            .scene()
+            .ui
+            .as_ref()
+            .map_or_else(UiTree::empty, UiTree::from_doc);
+        self.ui_visibility.clear();
+        self.ui_visibility.extend(
+            tree.widgets()
+                .named_nodes()
+                .iter()
+                .map(|entry| (entry.name, false)),
+        );
+        self.commit_ui_visibility(&tree);
+    }
+
+    fn commit_ui_visibility(&mut self, tree: &UiTree) {
+        for (name, visible) in &mut self.ui_visibility {
+            *visible = tree
+                .widgets()
+                .node_for_name(name.as_str())
+                .is_some_and(|node| {
+                    !tree.node_hidden(node)
+                        && !tree.inside_closed_modal(node)
+                        && !tree.widgets().widget_for_node(node).is_some_and(|widget| {
+                            tree.widgets().slot(widget).is_some_and(|slot| {
+                                slot.kind == super::WidgetKind::Modal
+                                    && !tree.widgets().modal_is_open(widget)
+                            })
+                        })
+                });
+        }
+    }
+
     /// Refresh a host's tree before input without consuming queued writes.
     /// Returns whether the host needs a fresh layout. A scene revision, not
     /// document equality, identifies replacement (including push and pop).
@@ -30,6 +88,7 @@ impl GameApp {
         let applied = if let Some(tree) = tree {
             let applied = tree.apply_pending_with_misses(self);
             tree.save_badges(&mut self.ui_badges);
+            self.commit_ui_visibility(tree);
             tree.applied_revision = None;
             applied
         } else {

@@ -40,6 +40,10 @@ fn font_meta() -> MsdfFontMeta {
         glyphs: BTreeMap::from([
             ("A".to_string(), glyph(30.0, 20, 30)),
             ("B".to_string(), glyph(30.0, 20, 30)),
+            ("H".to_string(), glyph(30.0, 20, 30)),
+            ("E".to_string(), glyph(30.0, 20, 30)),
+            ("L".to_string(), glyph(30.0, 20, 30)),
+            ("O".to_string(), glyph(30.0, 20, 30)),
             (" ".to_string(), glyph(12.0, 0, 0)),
             (".".to_string(), glyph(10.0, 6, 6)),
         ]),
@@ -275,4 +279,80 @@ fn one_hundred_twenty_styled_ui_frames_do_not_allocate() {
         before, after,
         "styled UI frame allocated on the heap (before={before}, after={after})"
     );
+}
+
+#[test]
+fn warmed_font_visibility_rejections_and_entity_quads_request_zero_bytes() {
+    let mut source = mp_platform::assets::MemoryAssetSource::new(16 * 1024, 1);
+    source
+        .insert(
+            "assets/fonts/ui.msdf.json",
+            serde_json::to_vec(&font_meta()).unwrap(),
+        )
+        .unwrap();
+    let scene = serde_json::from_str(
+        r#"{
+        "version":1,"name":"hot-font","canvas":{"width":400,"height":800},
+        "root_entities":[{"id":1,"components":{"Transform":{},"TextMsdf":{
+            "font":"../assets/fonts/ui.msdf.json","text":"HELLO"}}}],
+        "ui":{"root":{"type":"text","name":"title","text":"HELLO"}}
+    }"#,
+    )
+    .unwrap();
+    let mut app = GameApp::from_scene_with_source(
+        scene,
+        1,
+        std::sync::Arc::new(source),
+        "scenes/level.scene.json",
+    )
+    .unwrap();
+    let missing_scene = serde_json::from_str(
+        r#"{
+        "version":1,"name":"missing","canvas":{"width":400,"height":800},
+        "root_entities":[{"id":1,"components":{"Transform":{},"TextMsdf":{
+            "font":"missing.msdf.json","text":"HELLO"}}}]
+    }"#,
+    )
+    .unwrap();
+    let missing = GameApp::from_scene(missing_scene, 1).unwrap();
+    let oversized = "é".repeat(49);
+    let mut tree = None;
+    app.present_headless_ui(&mut tree);
+    let mut quads = Vec::with_capacity(16);
+    app.quads_into(&mut quads);
+    assert_eq!(quads.len(), 5);
+    let slot = app.first_font().unwrap().texture_slot_id;
+    for _ in 0..4 {
+        assert!(app.font_asset("assets/fonts/ui.msdf.json").is_some());
+        assert!(app.font_asset("missing.msdf.json").is_none());
+        assert!(app.ui_is_visible("title"));
+        assert!(!app.ui_set_label("title", &oversized));
+        assert_eq!(missing.missing_text_fonts(), 1);
+    }
+    app.reset_dropped_labels();
+    let misses = app.missed_name_lookups();
+    let before = support::begin();
+    for _ in 0..120 {
+        for reference in [
+            "../assets/fonts/ui.msdf.json",
+            "assets/fonts/ui.msdf.json",
+            "..\\assets\\fonts\\ui.msdf.json",
+        ] {
+            assert_eq!(app.font_asset(reference).unwrap().texture_slot_id, slot);
+        }
+        assert!(app.font_asset("missing.msdf.json").is_none());
+        assert!(app.ui_is_visible("title"));
+        assert!(!app.ui_is_visible("missing"));
+        assert!(!app.ui_is_visible(""));
+        assert!(!app.ui_set_label("title", &oversized));
+        assert_eq!(app.missing_text_fonts(), 0);
+        assert_eq!(missing.missing_text_fonts(), 1);
+        app.quads_into(&mut quads);
+        assert_eq!(quads.len(), 5);
+    }
+    let after = support::end();
+    assert_eq!(before, 0);
+    assert_eq!(after, 0, "warmed font/UI operations requested heap bytes");
+    assert_eq!(app.dropped_labels(), 120);
+    assert_eq!(app.missed_name_lookups(), misses);
 }

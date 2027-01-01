@@ -22,6 +22,11 @@ pub(super) struct LiveBadge {
 }
 
 impl Badge {
+    /// Return the last committed logical visibility of this live badge.
+    pub(crate) fn is_visible(&self) -> bool {
+        !self.hidden
+    }
+
     /// Borrow the live badge name.
     pub(crate) fn name(&self) -> &str {
         self.name.as_str()

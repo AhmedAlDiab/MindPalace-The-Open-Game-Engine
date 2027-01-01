@@ -15,6 +15,7 @@ pub(super) struct MonkeyStep {
 
 fn ev(tick: u64, x: f32, y: f32, phase: TouchPhase) -> InputEvent {
     InputEvent {
+        hover: false,
         tick,
         target: None,
         target_name: None,

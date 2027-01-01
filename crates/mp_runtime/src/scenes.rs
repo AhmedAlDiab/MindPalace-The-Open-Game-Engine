@@ -26,6 +26,7 @@ struct SceneState {
     fx: FxState,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
+    font_scene_dir: String,
 }
 
 impl SceneState {
@@ -45,7 +46,8 @@ impl SceneState {
             ui_widget_names,
             fx,
             atlases,
-            fonts
+            fonts,
+            font_scene_dir
         );
     }
     fn from_app(app: GameApp) -> Self {
@@ -64,6 +66,7 @@ impl SceneState {
             fx: app.fx,
             atlases: app.atlases,
             fonts: app.fonts,
+            font_scene_dir: app.font_scene_dir,
         }
     }
 }
@@ -283,6 +286,8 @@ impl GameApp {
         self.ui_events.clear();
         self.ui_events_unscaled_seen = 0;
         self.ui_mutations.clear();
+        self.reset_dropped_labels();
+        self.reset_ui_visibility();
         self.host_requests.back = false;
     }
 }

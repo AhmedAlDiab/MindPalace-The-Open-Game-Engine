@@ -605,6 +605,7 @@ mod tests {
         wait_app.set_playtest_hint(PlaytestHint::AwaitingInput);
         let script = Some(mp_runtime::InputScript {
             events: vec![mp_runtime::InputEvent {
+                hover: false,
                 tick: 2,
                 target: None,
                 target_name: None,

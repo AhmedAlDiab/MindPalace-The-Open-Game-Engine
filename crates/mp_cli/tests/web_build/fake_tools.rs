@@ -152,7 +152,7 @@ fn main() {
     let out = Path::new(&out_dir);
     let snippets = out.join("snippets").join(&out_name);
     fs::create_dir_all(&snippets).expect("create snippets dir");
-    fs::write(out.join(format!("{out_name}.js")), "export default async function init() {}\n").expect("write js");
+    fs::write(out.join(format!("{out_name}.js")), format!("import {{ helper }} from './snippets/{out_name}/helper.js';\nexport default async function init() {{ return helper; }}\n")).expect("write js");
     fs::write(out.join(format!("{out_name}_bg.wasm")), b"\x00asm\x01\x00\x00\x00EXTRA").expect("write bg wasm");
     fs::write(snippets.join("helper.js"), "export const helper = 1;\n").expect("write helper");
 }

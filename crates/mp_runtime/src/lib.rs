@@ -320,7 +320,7 @@ pub enum TouchPhase {
     Cancel,
 }
 
-/// One pointer or keyboard sample in an input replay script.
+/// One pointer, hover, keyboard, or gamepad sample in an input replay script.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputEvent {
     /// Tick.
@@ -335,6 +335,9 @@ pub struct InputEvent {
     pub y: f32,
     /// Touch phase (`Down`/`Up` for keyboard `key_down`/`key_up`).
     pub phase: TouchPhase,
+    /// Cursor-only replay sample, encoded as `phase: "hover"`, never as a JSON flag.
+    /// Uses the inert `Move` phase and carries no touch, target, key, or gamepad payload.
+    pub hover: bool,
     /// Multi-touch pointer id. Single-pointer scripts omit it and keep `0`.
     pub pointer_id: u32,
     /// Optional explicit event time in microseconds.
@@ -357,6 +360,14 @@ pub struct InputEvent {
     pub value: Option<f32>,
 }
 
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InputEventSerde {
@@ -365,14 +376,14 @@ struct InputEventSerde {
     target: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target_name: Option<String>,
-    #[serde(default)]
-    x: f32,
-    #[serde(default)]
-    y: f32,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    x: Option<f32>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    y: Option<f32>,
     #[serde(default)]
     phase: Option<String>,
-    #[serde(default)]
-    pointer_id: u32,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pointer_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     timestamp_us: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -392,7 +403,35 @@ struct InputEventSerde {
 impl Serialize for InputEvent {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        if let Some(button) = self.button {
+        if self.hover {
+            if !self.x.is_finite()
+                || !self.y.is_finite()
+                || self.phase != TouchPhase::Move
+                || self.target.is_some()
+                || self.target_name.is_some()
+                || self.pointer_id != 0
+                || self.key.is_some()
+                || self.pad.is_some()
+                || self.button.is_some()
+                || self.pressed.is_some()
+                || self.axis.is_some()
+                || self.value.is_some()
+            {
+                return Err(serde::ser::Error::custom(
+                    "hover requires finite coordinates and no other input payload",
+                ));
+            }
+            let len = if self.timestamp_us.is_some() { 5 } else { 4 };
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("tick", &self.tick)?;
+            map.serialize_entry("phase", "hover")?;
+            map.serialize_entry("x", &self.x)?;
+            map.serialize_entry("y", &self.y)?;
+            if let Some(ts) = self.timestamp_us {
+                map.serialize_entry("timestamp_us", &ts)?;
+            }
+            map.end()
+        } else if let Some(button) = self.button {
             let pressed = self.pressed.unwrap_or(self.phase == TouchPhase::Down);
             let pad = self.pad.unwrap_or(0);
             let len = if self.timestamp_us.is_some() { 6 } else { 5 };
@@ -464,6 +503,44 @@ impl Serialize for InputEvent {
 impl<'de> Deserialize<'de> for InputEvent {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = InputEventSerde::deserialize(deserializer)?;
+        if raw.phase.as_deref() == Some("hover") {
+            let (Some(x), Some(y)) = (raw.x, raw.y) else {
+                return Err(serde::de::Error::custom("hover requires `x` and `y`"));
+            };
+            if !x.is_finite()
+                || !y.is_finite()
+                || raw.target.is_some()
+                || raw.target_name.is_some()
+                || raw.pointer_id.is_some()
+                || raw.key.is_some()
+                || raw.pad.is_some()
+                || raw.button.is_some()
+                || raw.pressed.is_some()
+                || raw.axis.is_some()
+                || raw.value.is_some()
+            {
+                return Err(serde::de::Error::custom(
+                    "hover requires finite coordinates and no other input payload",
+                ));
+            }
+            return Ok(Self {
+                tick: raw.tick,
+                target: None,
+                target_name: None,
+                x,
+                y,
+                phase: TouchPhase::Move,
+                hover: true,
+                pointer_id: 0,
+                timestamp_us: raw.timestamp_us,
+                key: None,
+                pad: None,
+                button: None,
+                pressed: None,
+                axis: None,
+                value: None,
+            });
+        }
         let (phase, key, pad, button, pressed, axis, value) =
             match raw.phase.as_deref() {
                 Some("gamepad_button") => {
@@ -545,6 +622,7 @@ impl<'de> Deserialize<'de> for InputEvent {
                                     "key_up",
                                     "gamepad_button",
                                     "gamepad_axis",
+                                    "hover",
                                 ],
                             ));
                         }
@@ -556,10 +634,11 @@ impl<'de> Deserialize<'de> for InputEvent {
             tick: raw.tick,
             target: raw.target,
             target_name: raw.target_name.filter(|s| !s.is_empty()),
-            x: raw.x,
-            y: raw.y,
+            x: raw.x.unwrap_or(0.0),
+            y: raw.y.unwrap_or(0.0),
             phase,
-            pointer_id: raw.pointer_id,
+            hover: false,
+            pointer_id: raw.pointer_id.unwrap_or(0),
             timestamp_us: raw.timestamp_us,
             key,
             pad,
@@ -915,15 +994,18 @@ pub struct GameApp {
     capture_escape: bool,
     exclusive_modals: bool,
     ui_mutations: Box<ui::UiMutations>,
+    dropped_labels: u32,
     ui_badges: Vec<ui::Badge>,
     ui_widget_names: Vec<Option<String>>,
     ui_widget_ids: BTreeMap<String, u16>,
+    ui_visibility: Vec<(ui::NameBuf, bool)>,
     next_badge_handle: u64,
     headless: bool,
     safe_area: SafeAreaInsets,
     surface_size: Option<[u32; 2]>,
     atlases: BTreeMap<String, AtlasAsset>,
     fonts: BTreeMap<String, FontAsset>,
+    font_scene_dir: String,
     texture_slots: runtime_assets::TextureSlotAllocator,
     asset_source: Option<Arc<dyn AssetSource>>,
     audio: Option<AudioHandle>,
@@ -1040,6 +1122,13 @@ impl GameApp {
         // namespace-relative and `../assets/...` resolves inside the namespace.
         let (scene_path, asset_root) =
             mp_platform::assets::anchor_scene(source.as_deref(), &scene_path);
+        let font_scene_dir = resolve_reference(
+            &asset_root,
+            scene_path.parent().unwrap_or_else(|| Path::new(".")),
+            ".",
+        )?
+        .to_string_lossy()
+        .into_owned();
         let initial_camera = scene
             .root_entities
             .iter()
@@ -1076,15 +1165,18 @@ impl GameApp {
             capture_escape: false,
             exclusive_modals: false,
             ui_mutations: Box::default(),
+            dropped_labels: 0,
             ui_badges: Vec::new(),
             ui_widget_names: Vec::new(),
             ui_widget_ids: BTreeMap::new(),
+            ui_visibility: Vec::new(),
             next_badge_handle: u64::from(u16::MAX) + 1,
             headless: false,
             safe_area: SafeAreaInsets::ZERO,
             surface_size: None,
             atlases: BTreeMap::new(),
             fonts: BTreeMap::new(),
+            font_scene_dir,
             texture_slots: runtime_assets::TextureSlotAllocator::new(),
             asset_source: source,
             audio: None,
@@ -1121,6 +1213,7 @@ impl GameApp {
         };
         app.ui_widget_names = collect_ui_widget_names(&app.scene);
         app.ui_widget_ids = build_ui_widget_ids(&app.ui_widget_names);
+        app.reset_ui_visibility();
         // Expand prefabs and reserve scene IDs BEFORE `plugin.register` runs so
         // `app.spawn()` inside `register` cannot collide with scene entity IDs.
         let expanded = mp_schema::expand_prefab_instances(&app.scene).map_err(BuildError::Asset)?;
@@ -2119,21 +2212,28 @@ impl GameApp {
     }
 
     /// Replace the input replay script. Events apply at exact tick boundaries.
+    /// Initial tick-zero hover samples update the cursor immediately on installation.
     pub fn set_input_script(&mut self, script: InputScript) {
         self.input.clear();
         for event in script.events {
+            if self.tick == 0 && event.tick == 0 && replay::dispatch_hover(self, &event) {
+                continue;
+            }
             self.input.entry(event.tick).or_default().push(event);
         }
     }
 
     /// Queue one replay event as live input. This is used by headless hosts
     /// that need to let an authored UI consume a replay sample before the
-    /// gameplay input path sees it.
+    /// gameplay input path sees it. Hover samples only update the cursor.
     pub fn push_replay_event(&mut self, event: InputEvent) {
         self.push_replay_event_ref(&event);
     }
 
     pub(crate) fn push_replay_event_ref(&mut self, event: &InputEvent) {
+        if replay::dispatch_hover(self, event) {
+            return;
+        }
         self.pending_touches.push(TouchEvent {
             pointer_id: event.pointer_id,
             x: event.x,
@@ -2517,7 +2617,11 @@ impl GameApp {
             atlases.entry(key).or_insert(asset);
         }
         for (key, asset) in std::mem::take(&mut self.fonts) {
-            fonts.entry(key).or_insert(asset);
+            if !fonts.iter().any(|(existing, font)| {
+                !existing.starts_with("@background/") && font.meta_path == asset.meta_path
+            }) {
+                fonts.entry(key).or_insert(asset);
+            }
         }
         self.atlases = atlases;
         self.fonts = fonts;
@@ -2580,6 +2684,9 @@ impl GameApp {
             None => return,
         };
         for event in events.drain(..) {
+            if replay::dispatch_hover(self, &event) {
+                continue;
+            }
             self.tick_touches.push(TouchEvent {
                 pointer_id: event.pointer_id,
                 x: event.x,
@@ -2866,7 +2973,7 @@ impl GameApp {
             if let Some(text) = text
                 && text.color[3] > 0.0
                 && !text.text.is_empty()
-                && let Some(font) = self.fonts.get(&text.font)
+                && let Some(font) = self.font_asset(&text.font)
             {
                 let first = out.len();
                 layout_text_into(
@@ -3359,12 +3466,33 @@ fn load_asset_metadata(
     let mut fonts = runtime_assets::background_assets(previous_fonts);
     for reference in font_refs {
         runtime_assets::check_active_reference(&reference)?;
-        let texture_slot_id = match previous_fonts.get(&reference) {
+        let (meta_path, meta) = font_access::resolve_font_metadata(root, base, &reference, source)?;
+        if fonts
+            .iter()
+            .any(|(key, font)| !key.starts_with("@background/") && font.meta_path == meta_path)
+        {
+            continue;
+        }
+        let unused_slot = |font: &&FontAsset| {
+            !fonts
+                .values()
+                .any(|loaded| loaded.texture_slot_id == font.texture_slot_id)
+        };
+        let previous = previous_fonts
+            .get(&reference)
+            .filter(unused_slot)
+            .or_else(|| {
+                previous_fonts.iter().find_map(|(key, font)| {
+                    (!key.starts_with("@background/")
+                        && font.meta_path == meta_path
+                        && unused_slot(&font))
+                    .then_some(font)
+                })
+            });
+        let texture_slot_id = match previous {
             Some(asset) => slots.refresh(asset.texture_slot_id),
             None => slots.allocate()?,
         };
-        let meta_path = resolve_reference(root, base, &reference)?;
-        let meta: MsdfFontMeta = read_json(source, &meta_path)?;
         let image_path = resolve_reference(
             root,
             meta_path.parent().unwrap_or_else(|| Path::new(".")),

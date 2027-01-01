@@ -49,6 +49,7 @@ pub(crate) fn build_wasm(
         .arg("--message-format=json-render-diagnostics")
         .arg("--package")
         .arg(&plan.package);
+    super::toolchain::scrub_host_env(&mut command);
     if let Some(toolchain) = scripting_toolchain {
         toolchain.apply_env(&mut command);
     }

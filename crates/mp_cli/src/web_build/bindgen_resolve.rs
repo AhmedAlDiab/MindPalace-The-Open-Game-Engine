@@ -63,7 +63,7 @@ pub(crate) fn resolve_required_version(
             format!("invalid {}: {error}", lockfile.display()),
         )
     })?;
-    let versions = lock_versions(&lock);
+    let versions = lock_versions(&lock)?;
     match versions.len() {
         1 => Ok(versions.into_iter().next().unwrap_or_default()),
         count if count > 1 => {
@@ -155,36 +155,80 @@ fn workspace_version(root: &Path) -> Option<String> {
     None
 }
 
-fn lock_versions(lock: &toml::Value) -> BTreeSet<String> {
+fn lock_versions(lock: &toml::Value) -> Result<BTreeSet<String>, Failure> {
     let mut versions = BTreeSet::new();
     if let Some(packages) = lock.get("package").and_then(toml::Value::as_array) {
         for package in packages {
             if package.get("name").and_then(toml::Value::as_str) != Some("wasm-bindgen") {
                 continue;
             }
-            if let Some(version) = package.get("version").and_then(toml::Value::as_str) {
-                let version = version.trim();
-                if !version.is_empty() {
-                    versions.insert(version.to_owned());
-                }
-            }
+            let version = package.get("version").and_then(toml::Value::as_str);
+            let version = version
+                .filter(|version| valid_locked_version(version))
+                .ok_or_else(|| {
+                    Failure::new(
+                        ErrorClass::Bindgen,
+                        "Cargo.lock contains an invalid wasm-bindgen version; regenerate the lockfile",
+                    )
+                })?;
+            versions.insert(version.to_owned());
         }
     }
-    versions
+    Ok(versions)
+}
+
+fn valid_locked_version(version: &str) -> bool {
+    let core = if let Some((core, metadata)) = version.split_once('+') {
+        if !valid_version_identifiers(metadata, false) {
+            return false;
+        }
+        core
+    } else {
+        version
+    };
+    let core = if let Some((core, prerelease)) = core.split_once('-') {
+        if !valid_version_identifiers(prerelease, true) {
+            return false;
+        }
+        core
+    } else {
+        core
+    };
+    valid_version_core(core)
+}
+
+fn valid_version_core(core: &str) -> bool {
+    let mut count = 0;
+    for part in core.split('.') {
+        if part.is_empty()
+            || !part.bytes().all(|byte| byte.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0'))
+            || part.parse::<u64>().is_err()
+        {
+            return false;
+        }
+        count += 1;
+    }
+    count == 3
+}
+
+fn valid_version_identifiers(value: &str, prerelease: bool) -> bool {
+    value.split('.').all(|part| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            && !(prerelease
+                && part.len() > 1
+                && part.starts_with('0')
+                && part.bytes().all(|byte| byte.is_ascii_digit()))
+    })
 }
 
 fn normalize_spec(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let trimmed = trimmed.strip_prefix('=').unwrap_or(trimmed).trim();
-    let parts: Vec<&str> = trimmed.split('.').collect();
-    if parts.len() != 3
-        || parts
-            .iter()
-            .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
-    {
-        return None;
-    }
-    Some(trimmed.to_owned())
+    valid_version_core(trimmed).then(|| trimmed.to_owned())
 }
 
 #[cfg(test)]
@@ -195,9 +239,62 @@ mod tests {
     fn normalize_spec_requires_three_component_semver() {
         assert_eq!(normalize_spec("0.2.130").as_deref(), Some("0.2.130"));
         assert_eq!(normalize_spec("=0.2.130").as_deref(), Some("0.2.130"));
-        for bad in ["0.2", "=0.2", "0", "^0.2.130", "0.2.130.1", "0.2.x", ""] {
+        assert_eq!(normalize_spec(" = 0.2.130 \n").as_deref(), Some("0.2.130"));
+        for bad in "0.2 =0.2 0 ^0.2.130 0.2.130.1 0.2.x 01.2.3 18446744073709551616.2.3 1.2.3-rc.1 1.2.3+001"
+            .split_ascii_whitespace()
+            .chain([""])
+        {
             assert_eq!(normalize_spec(bad), None, "expected None for `{bad}`");
         }
+    }
+
+    #[test]
+    fn locked_versions_preserve_strict_semver_and_reject_invalid_entries() {
+        let valid = "0.2.130 0.2.99 1.2.3-rc.1 1.2.3-alpha-beta.2+build.007 0.0.0+001";
+        let mut invalid: Vec<_> = "=0.2.130 0.2 0.2.130.1 01.2.3 18446744073709551616.2.3 1.2.3-01 1.2.3- 1.2.3+ 1.2.3-a..b 1.2.3+a+b 1.2.3! 1.2.3+é 1.2.3-\"rc\" 1.2.3+a..b"
+            .split_ascii_whitespace()
+            .chain(["", " 0.2.130", "0.2.130\n", "1.2.3-rc;touch injected"])
+            .map(|version| Some(toml::Value::String(version.to_owned())))
+            .collect();
+        invalid.extend([None, Some(toml::Value::Integer(130))]);
+        let package = |version| {
+            let mut package = toml::Table::new();
+            package.insert("name".to_owned(), "wasm-bindgen".into());
+            if let Some(version) = version {
+                package.insert("version".to_owned(), version);
+            }
+            toml::Value::Table(package)
+        };
+        let lock = |packages| {
+            toml::Value::Table(toml::Table::from_iter([(
+                "package".to_owned(),
+                toml::Value::Array(packages),
+            )]))
+        };
+        let good = || package(Some(toml::Value::String("0.2.130".to_owned())));
+        for version in invalid {
+            for packages in [
+                vec![package(version.clone())],
+                vec![good(), package(version.clone())],
+                vec![package(version.clone()), good()],
+            ] {
+                let failure = lock_versions(&lock(packages)).unwrap_err();
+                assert_eq!(failure.class, ErrorClass::Bindgen);
+                assert_eq!(failure.class.exit_code(), 4);
+                assert_eq!(
+                    failure.message,
+                    "Cargo.lock contains an invalid wasm-bindgen version; regenerate the lockfile"
+                );
+            }
+        }
+        let expected: BTreeSet<_> = valid.split_ascii_whitespace().map(str::to_owned).collect();
+        let mut packages: Vec<_> = expected
+            .iter()
+            .map(|v| package(Some(v.clone().into())))
+            .collect();
+        packages.push(good());
+        assert_eq!(lock_versions(&lock(packages)).unwrap(), expected);
+        assert!(lock_versions(&lock(Vec::new())).unwrap().is_empty());
     }
 
     #[test]

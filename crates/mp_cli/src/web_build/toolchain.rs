@@ -4,6 +4,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Remove host search paths and generic Rust flags from one web subprocess only.
+pub(super) fn scrub_host_env(command: &mut Command) {
+    for key in [
+        "LIBRARY_PATH",
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_SYSROOT_DIR",
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+    ] {
+        command.env_remove(key);
+    }
+}
+
 /// Validated `wasi-sdk` installation with prebuilt C++ WebAssembly exception libraries.
 pub(crate) struct WebScriptingToolchain {
     pub(crate) root: PathBuf,
@@ -187,6 +200,64 @@ fn exe_name(base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrub_preserves_target_and_scripting_environment() {
+        let mut command = Command::new("cargo");
+        command.env("LIBRARY_PATH", "host").env("RUSTFLAGS", "host");
+        for key in [
+            "WASI_SDK_PATH",
+            "LUAU_CXXFLAGS",
+            "CC_wasm32_unknown_unknown",
+        ] {
+            command.env(key, "target");
+        }
+        scrub_host_env(&mut command);
+        let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        for key in [
+            "LIBRARY_PATH",
+            "PKG_CONFIG_PATH",
+            "PKG_CONFIG_SYSROOT_DIR",
+            "RUSTFLAGS",
+            "CARGO_ENCODED_RUSTFLAGS",
+        ] {
+            assert_eq!(env[std::ffi::OsStr::new(key)], None);
+        }
+        for key in [
+            "WASI_SDK_PATH",
+            "LUAU_CXXFLAGS",
+            "CC_wasm32_unknown_unknown",
+        ] {
+            assert_eq!(
+                env[std::ffi::OsStr::new(key)],
+                Some(std::ffi::OsStr::new("target"))
+            );
+        }
+        let toolchain = WebScriptingToolchain {
+            root: "sdk".into(),
+            clang: "clang".into(),
+            clangxx: "clang++".into(),
+            ar: "llvm-ar".into(),
+            sysroot: "sysroot".into(),
+            lib_dir: "lib".into(),
+            eh_lib_dir: "eh".into(),
+            builtins_dir: "builtins".into(),
+            major_version: Some(34),
+        };
+        toolchain.apply_env(&mut command);
+        let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(env[std::ffi::OsStr::new("RUSTFLAGS")], None);
+        assert_eq!(env[std::ffi::OsStr::new("CARGO_ENCODED_RUSTFLAGS")], None);
+        for key in ["LUAU_CXXFLAGS", "CXXFLAGS_wasm32_unknown_unknown"] {
+            let flags = env[std::ffi::OsStr::new(key)].unwrap().to_str().unwrap();
+            assert!(flags.contains("-fwasm-exceptions") && flags.contains("--sysroot=sysroot"));
+        }
+        let flags = env[std::ffi::OsStr::new("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS")]
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(flags.contains("-lc++abi") && flags.contains("-L native=eh"));
+    }
 
     #[test]
     fn inspect_root_fails_closed_on_wasi_sdk_above_34() {

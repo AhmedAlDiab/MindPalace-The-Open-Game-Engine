@@ -171,13 +171,7 @@ pub(crate) fn run_shots(
                 font,
                 [canvas_w as f32, canvas_h as f32],
             );
-            diagnostics.dropped_gesture_count = app.dropped_gesture_count();
-            diagnostics.dropped_buffered_touches = app.dropped_buffered_touches();
-            diagnostics.dropped_stroke_events = app.dropped_stroke_events();
-            diagnostics.dropped_colliders = app.dropped_colliders();
-            diagnostics.dropped_tweens = app.dropped_tweens();
-            diagnostics.dropped_timelines = app.dropped_timelines();
-            diagnostics.dropped_anim_events = app.dropped_anim_events();
+            diagnostics.include_runtime(&app);
             ui_diag = Some(diagnostics);
             mp_runtime::ui::render_headless_ui(
                 r,
@@ -189,6 +183,11 @@ pub(crate) fn run_shots(
                 viewport,
                 app.safe_area(),
             );
+        }
+        if ui_diag.is_none() && (app.missing_text_fonts() > 0 || app.dropped_labels() > 0) {
+            let mut diagnostics = mp_runtime::ui::UiDiagnostics::default();
+            diagnostics.include_runtime(&app);
+            ui_diag = Some(diagnostics);
         }
         let rgba = r
             .read_rgba()

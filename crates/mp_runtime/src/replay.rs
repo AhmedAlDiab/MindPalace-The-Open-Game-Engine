@@ -34,10 +34,11 @@ impl Replay {
                 }
             }
             // Dispatch any tick-0 events before the first step() increments tick to 1.
+            let initial_tick = app.tick() == 0;
             let mut events = script
                 .events
                 .iter()
-                .filter(|event| event.tick == 0)
+                .filter(|event| event.tick == 0 && (!event.hover || initial_tick))
                 .peekable();
             if events.peek().is_some() {
                 app.sync_ui(&mut tree);
@@ -132,7 +133,19 @@ impl Replay {
     }
 }
 
+/// Dispatch cursor-only replay samples without touching gameplay or UI input state.
+pub(crate) fn dispatch_hover(app: &mut GameApp, event: &crate::InputEvent) -> bool {
+    if !event.hover {
+        return false;
+    }
+    app.on_cursor_move(event.x, event.y);
+    true
+}
+
 fn dispatch_non_touch_event(app: &mut GameApp, event: &crate::InputEvent) -> bool {
+    if dispatch_hover(app, event) {
+        return true;
+    }
     if let Some(button) = event.button {
         let pad = event.pad.unwrap_or(0);
         let pressed = event

@@ -221,6 +221,11 @@ impl WidgetSet {
             .map(|entry| entry.node)
     }
 
+    /// Borrow the actual registered name table, including render-only nodes.
+    pub(super) fn named_nodes(&self) -> &[NamedNode] {
+        &self.named[..self.named_len]
+    }
+
     pub(super) fn widget_for_name(&self, name: &str) -> Option<u16> {
         self.node_for_name(name)
             .and_then(|node| self.widget_for_node(node))

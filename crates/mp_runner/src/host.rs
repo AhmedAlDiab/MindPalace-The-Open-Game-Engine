@@ -962,7 +962,7 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
             stats.non_background, stats.distinct_colours
         );
         if args.flag("--json") {
-            print_json(&json!({
+            let mut value = json!({
                 "ok": false,
                 "exit_code": EXIT_VALIDATION,
                 "scene": scene_path.display().to_string(),
@@ -972,7 +972,17 @@ fn snap<G: GamePlugin + Default>(raw: &[String]) -> Result<(), RunnerError> {
                 "non_background_pixels": stats.non_background,
                 "distinct_colours": stats.distinct_colours,
                 "error": message,
-            }));
+            });
+            if let Some(diag) = &ui_diag
+                && (diag.missing_text_fonts > 0 || diag.dropped_labels > 0)
+            {
+                value["ui"] = if args.flag("--verbose") {
+                    serde_json::to_value(diag).expect("ui diagnostics serialise")
+                } else {
+                    serde_json::to_value(diag.summary()).expect("ui summary serialises")
+                };
+            }
+            print_json_capped(&value, args.flag("--verbose"));
             return Err(RunnerError::validation(message).reported_if(args.flag("--json")));
         }
         return Err(RunnerError::validation(message));

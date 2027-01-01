@@ -1,6 +1,6 @@
 //! Explicit runtime metadata loading, using the scene's contained asset source.
 use crate::{AtlasAsset, BuildError, FontAsset, GameApp, read_json, resolve_reference};
-use mp_schema::assets::{AtlasMeta, MsdfFontMeta};
+use mp_schema::assets::AtlasMeta;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -254,10 +254,21 @@ impl GameApp {
         Ok(texture_slot_id)
     }
 
-    /// Load MSDF font metadata relative to the current scene, preserving existing slots.
+    /// Load contained scene-relative MSDF metadata with a root-relative NotFound fallback.
+    /// Already loaded raw or canonical references retain their slot and asset revision.
     pub fn load_font(&mut self, reference: &str) -> Result<u32, BuildError> {
         check_active_reference(reference)?;
-        if let Some(asset) = self.fonts.get(reference) {
+        if let Some(asset) = self.fonts.get(reference).or_else(|| {
+            self.fonts.iter().find_map(|(key, asset)| {
+                (!key.starts_with("@background/")
+                    && crate::font_access::font_matches(
+                        &self.font_scene_dir,
+                        reference,
+                        &asset.meta_path,
+                    ))
+                .then_some(asset)
+            })
+        }) {
             return Ok(asset.texture_slot_id);
         }
         let source = self
@@ -265,8 +276,19 @@ impl GameApp {
             .as_ref()
             .ok_or_else(|| BuildError::Asset("runtime loading requires an asset source".into()))?;
         let base = self.scene_path.parent().unwrap_or_else(|| Path::new("."));
-        let meta_path = resolve_reference(&self.asset_root, base, reference)?;
-        let meta: MsdfFontMeta = read_json(source.as_ref(), &meta_path)?;
+        let (meta_path, meta) = crate::font_access::resolve_font_metadata(
+            &self.asset_root,
+            base,
+            reference,
+            source.as_ref(),
+        )?;
+        if let Some((_, asset)) = self
+            .fonts
+            .iter()
+            .find(|(key, asset)| !key.starts_with("@background/") && asset.meta_path == meta_path)
+        {
+            return Ok(asset.texture_slot_id);
+        }
         let image_path = resolve_reference(
             &self.asset_root,
             meta_path.parent().unwrap_or_else(|| Path::new(".")),

@@ -282,3 +282,119 @@ fn game_app_mutations_apply_when_the_tree_is_built() {
     let hidden = ui_tree_for(&app).expect("tree rebuilds");
     assert!(hidden.node_hidden(0));
 }
+
+fn mutation_app() -> GameApp {
+    let scene = serde_json::from_value(serde_json::json!({
+        "version": 1, "name": "mutations", "canvas": {"width": 400, "height": 400},
+        "ui": serde_json::from_str::<serde_json::Value>(ROOT).unwrap()
+    }))
+    .unwrap();
+    GameApp::from_scene(scene, 1).unwrap()
+}
+
+#[test]
+fn oversized_runtime_labels_preserve_queued_value_and_count_utf8_bytes_once() {
+    let mut app = mutation_app();
+    let mut tree = None;
+    for (accepted, rejected) in [
+        ("a".repeat(96), "b".repeat(97)),
+        ("é".repeat(48), "é".repeat(49)),
+    ] {
+        let before = app.dropped_labels();
+        let misses = app.missed_name_lookups();
+        assert!(app.ui_set_label("play", &accepted));
+        assert!(!app.ui_set_label("play", &rejected));
+        assert_eq!(app.dropped_labels(), before + 1);
+        assert_eq!(app.ui_get_text("play"), Some(accepted.as_str()));
+        assert_eq!(app.ui_mutations().len(), 1);
+        assert_eq!(app.ui_mutations().dropped(), 0);
+        assert_eq!(app.missed_name_lookups(), misses);
+        app.present_headless_ui(&mut tree);
+        let tree = tree.as_ref().unwrap();
+        let widget = tree.widget_by_name("play").unwrap();
+        assert_eq!(
+            tree.widgets().slot(widget).unwrap().label.as_str(),
+            accepted
+        );
+        assert_eq!(app.dropped_labels(), before + 1);
+        assert!(app.ui_mutations().is_empty());
+    }
+    assert_eq!(app.dropped_labels(), 2);
+    app.reset_dropped_labels();
+    assert_eq!(app.dropped_labels(), 0);
+    assert!(!app.ui_set_label("missing", &"x".repeat(97)));
+    assert_eq!(app.dropped_labels(), 1);
+    let mut invalid = app.scene().clone();
+    invalid.root_entities = serde_json::from_value(serde_json::json!([
+        {"id":1,"components":{}}, {"id":1,"components":{}}
+    ]))
+    .unwrap();
+    assert!(app.reload_scene(invalid).is_err());
+    assert_eq!(app.dropped_labels(), 1);
+    app.reload_scene(app.scene().clone()).unwrap();
+    assert_eq!(app.dropped_labels(), 0);
+}
+
+#[test]
+fn visibility_queries_commit_only_at_presentation_and_preserve_child_hides() {
+    let mut app = mutation_app();
+    let misses = app.missed_name_lookups();
+    for name in ["panel", "play", "title", "list", "row"] {
+        assert!(app.ui_is_visible(name), "{name}");
+    }
+    for name in ["", "missing", "confirm", "confirm_ok"] {
+        assert!(!app.ui_is_visible(name), "{name}");
+    }
+    assert!(app.ui_set_visible("title", false));
+    assert!(app.ui_is_visible("title"));
+    let _snapshot = ui_tree_for(&app).unwrap();
+    assert!(app.ui_is_visible("title"));
+    let mut tree = None;
+    app.sync_ui(&mut tree);
+    assert!(app.ui_is_visible("title"));
+    app.present_headless_ui(&mut tree);
+    assert!(!app.ui_is_visible("title"));
+    assert!(app.ui_set_visible("panel", false));
+    assert!(app.ui_is_visible("panel"));
+    assert!(app.ui_is_visible("play"));
+    app.present_headless_ui(&mut tree);
+    assert!(!app.ui_is_visible("panel"));
+    assert!(!app.ui_is_visible("play"));
+    assert!(app.ui_set_visible("panel", true));
+    assert!(!app.ui_is_visible("panel"));
+    app.present_headless_ui(&mut tree);
+    assert!(app.ui_is_visible("panel"));
+    assert!(app.ui_is_visible("play"));
+    assert!(!app.ui_is_visible("title"));
+    assert!(app.ui_set_visible("title", true));
+    assert!(!app.ui_is_visible("title"));
+    assert!(app.ui_set_disabled("play", true));
+    assert!(app.ui_set_modal_open("confirm", true));
+    assert!(!app.ui_is_visible("confirm_ok"));
+    app.present_headless_ui(&mut tree);
+    for name in ["title", "play", "confirm", "confirm_ok"] {
+        assert!(app.ui_is_visible(name), "{name}");
+    }
+    assert!(app.ui_set_modal_open("confirm", false));
+    assert!(app.ui_is_visible("confirm_ok"));
+    app.present_headless_ui(&mut tree);
+    assert!(!app.ui_is_visible("confirm"));
+    assert!(!app.ui_is_visible("confirm_ok"));
+    assert!(app.ui_set_visible("missing", true));
+    assert!(!app.ui_is_visible("missing"));
+    assert_eq!(app.missed_name_lookups(), misses);
+    let badge = app.ui_create_badge("live", "LIVE").unwrap();
+    assert!(app.ui_is_visible("live"));
+    assert!(app.ui_set_visible("live", false));
+    assert!(app.ui_is_visible("live"));
+    app.present_headless_ui(&mut tree);
+    assert!(!app.ui_is_visible("live"));
+    assert!(app.ui_remove(badge));
+    assert!(!app.ui_is_visible("live"));
+    assert!(app.ui_set_visible("panel", false));
+    app.present_headless_ui(&mut tree);
+    app.reload_scene(app.scene().clone()).unwrap();
+    assert!(app.ui_is_visible("panel"));
+    assert!(app.ui_is_visible("title"));
+    assert!(!app.ui_is_visible("live"));
+}
