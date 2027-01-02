@@ -221,5 +221,35 @@ fn snap_expect_text_passes_and_diverges_with_exit_3() {
         let png = mp_tools::png_ops::read_png(&out_png).unwrap();
         assert_eq!((png.width, png.height), (160, 120));
     }
+
+    // Without --run-init, --tick > 0 on a scripting project still evaluates live post-sim labels.
+    for (expected, code) in [("UPDATED", 0), ("START", 3)] {
+        std::fs::remove_file(&out_png).unwrap();
+        let assertion = format!("play_btn={expected}");
+        let output = Command::new(mp())
+            .current_dir(&dir)
+            .args([
+                "snap",
+                "--scene",
+                scene.to_str().unwrap(),
+                "--out",
+                out_png.to_str().unwrap(),
+                "--tick",
+                "1",
+                "--expect-text",
+                &assertion,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(code), "{value}");
+        assert_eq!(value["tick"], 1);
+        if code == 0 {
+            assert_eq!(value["text_assertions_passed"], 1);
+        } else {
+            assert_eq!(value["actual"], "UPDATED");
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

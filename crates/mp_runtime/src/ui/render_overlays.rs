@@ -18,10 +18,10 @@ pub fn emit_modal_pass(
     canvas: [f32; 2],
     out: &mut QuadBatch,
 ) {
-    let Some(modal) = tree.widgets().modal() else {
+    let Some(entry) = tree.active_modal_entry() else {
         return;
     };
-    let Some(slot) = tree.widgets().slot(modal) else {
+    let Some(slot) = tree.widgets().slot(entry.widget) else {
         return;
     };
     if tree.rect(slot.node as usize).is_none() {

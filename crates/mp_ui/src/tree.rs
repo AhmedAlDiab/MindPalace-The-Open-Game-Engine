@@ -176,6 +176,9 @@ pub struct UINode {
     /// When true, the node and its whole subtree are hidden from layout
     /// (`Display::None`), rendering and hit-testing.
     pub hidden: bool,
+    /// When true, lay out as a viewport-anchored overlay (size defaults to the
+    /// viewport and origin anchors to viewport inset without displacing siblings).
+    pub overlay: bool,
 }
 
 impl UINode {
@@ -185,6 +188,7 @@ impl UINode {
             style,
             children: Vec::new(),
             hidden: false,
+            overlay: false,
         }
     }
 
@@ -199,7 +203,14 @@ impl UINode {
             style,
             children,
             hidden: false,
+            overlay: false,
         }
+    }
+
+    /// Return a copy configured as a viewport-anchored overlay.
+    pub fn with_overlay(mut self, overlay: bool) -> Self {
+        self.overlay = overlay;
+        self
     }
 
     /// Push.

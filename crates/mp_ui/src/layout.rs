@@ -137,7 +137,7 @@ impl LayoutEngine {
         }
 
         self.rects.clear();
-        let ok = self.collect(root_id, 0.0, 0.0);
+        let ok = self.collect(root, root_id, 0.0, 0.0, true);
         self.finish_collect(ok, key, out);
     }
 
@@ -179,7 +179,14 @@ impl LayoutEngine {
         for child in &node.children {
             children.push(self.build(child, viewport, insets, false)?);
         }
-        let style = to_taffy_style(&node.style, node.hidden, viewport, insets, is_root);
+        let style = to_taffy_style(
+            &node.style,
+            node.hidden,
+            node.overlay,
+            viewport,
+            insets,
+            is_root,
+        );
         let id = match self.tree.new_with_children(style, &children) {
             Ok(id) => id,
             Err(error) => {
@@ -207,18 +214,38 @@ impl LayoutEngine {
             return;
         };
         *index += 1;
-        let style = to_taffy_style(&node.style, node.hidden, viewport, insets, is_root);
+        let style = to_taffy_style(
+            &node.style,
+            node.hidden,
+            node.overlay,
+            viewport,
+            insets,
+            is_root,
+        );
         if let Err(error) = self.tree.set_style(id, style) {
             log::error!("UI layout style update failed: {error}");
         }
     }
 
-    fn collect(&mut self, node: NodeId, parent_x: f32, parent_y: f32) -> bool {
+    fn collect(
+        &mut self,
+        ui_node: &UINode,
+        node: NodeId,
+        parent_x: f32,
+        parent_y: f32,
+        is_root: bool,
+    ) -> bool {
         let Ok(layout) = self.tree.layout(node) else {
             return false;
         };
-        let x = parent_x + layout.location.x;
-        let y = parent_y + layout.location.y;
+        let (x, y) = if !is_root && ui_node.overlay && !ui_node.hidden {
+            (
+                ui_node.style.inset[0].max(0.0),
+                ui_node.style.inset[1].max(0.0),
+            )
+        } else {
+            (parent_x + layout.location.x, parent_y + layout.location.y)
+        };
         self.rects.push(UIRect {
             x,
             y,
@@ -228,8 +255,11 @@ impl LayoutEngine {
         let Ok(children) = self.tree.children(node) else {
             return false;
         };
-        for child in children {
-            if !self.collect(child, x, y) {
+        if ui_node.children.len() != children.len() {
+            return false;
+        }
+        for (child_node, child_id) in ui_node.children.iter().zip(children) {
+            if !self.collect(child_node, child_id, x, y, false) {
                 return false;
             }
         }
@@ -240,11 +270,12 @@ impl LayoutEngine {
 fn to_taffy_style(
     style: &UIStyle,
     hidden: bool,
+    overlay: bool,
     viewport: [f32; 2],
     insets: SafeAreaInsets,
     is_root: bool,
 ) -> Style {
-    let (width, height) = if is_root {
+    let (width, height) = if is_root || overlay {
         (
             style.width.unwrap_or(viewport[0].max(0.0)),
             style.height.unwrap_or(viewport[1].max(0.0)),
@@ -270,7 +301,7 @@ fn to_taffy_style(
 
     Style {
         display: if hidden { Display::None } else { Display::Flex },
-        position: if !is_root && style.position == StylePosition::Absolute {
+        position: if !is_root && (style.position == StylePosition::Absolute || overlay) {
             taffy::Position::Absolute
         } else {
             taffy::Position::Relative
@@ -335,6 +366,7 @@ fn style_hash(root: &UINode) -> u64 {
     fn walk(node: &UINode, hash: &mut u64) {
         let style = &node.style;
         mix(hash, u64::from(node.hidden));
+        mix(hash, u64::from(node.overlay));
         mix(hash, u64::from(style.width.is_some()));
         if let Some(w) = style.width {
             float(hash, w);

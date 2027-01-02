@@ -1,6 +1,6 @@
 //! Predicate (`--until`) and text-assertion (`--expect-text`) helpers for `mp_runner`.
 
-use mp_runtime::ui::UiTree;
+use mp_runtime::ui::{UiTree, UiValue, WidgetKind};
 use mp_runtime::{GameApp, Snapshot};
 use mp_schema::TextMsdf;
 use serde_json::{Value, json};
@@ -131,17 +131,34 @@ pub(crate) fn check_expect_text(
 }
 
 fn lookup_text(app: &GameApp, ui: Option<&UiTree>, target: &str) -> Option<String> {
+    if let Some(label) = app.ui_mutations().entries().iter().find_map(|entry| {
+        if entry.name.as_str() == target
+            && let UiValue::Label(label) = &entry.value
+        {
+            Some(label.as_str().to_owned())
+        } else {
+            None
+        }
+    }) {
+        return Some(label);
+    }
     if let Some(tree) = ui {
         if let Some(w_id) = tree.widget_by_name(target)
             && let Some(slot) = tree.widgets().slot(w_id)
+            && matches!(
+                slot.kind,
+                WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Badge
+            )
         {
             return Some(slot.label.as_str().to_owned());
         }
         if let Some(node_id) = tree.node_by_name(target)
-            && let Some(text) = tree.widgets().text_for_node(node_id)
+            && let Some(slot) = tree.widgets().texts().iter().find(|s| s.node == node_id)
         {
-            return Some(text.to_owned());
+            return Some(slot.text.as_str().to_owned());
         }
+    } else if let Some(text) = app.ui_get_text(target) {
+        return Some(text.to_owned());
     }
     for entity in app.snapshot().entities {
         if entity.name.as_deref() == Some(target) || entity.id.to_string() == target {

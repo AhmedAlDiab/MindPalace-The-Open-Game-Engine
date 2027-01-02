@@ -90,3 +90,111 @@ fn script_plugin_latches_watchdog_error_cleanly() {
     app.step();
     assert_eq!(app.script_error(), Some(err.as_str()));
 }
+
+#[test]
+fn on_init_infinite_loop_latches_budget_error_without_aborting() {
+    let source = "--!strict\nlocal M = {}\nfunction M.on_init(_state) while true do end end\nfunction M.on_tick(_state) end\nreturn M\n";
+    let plugin = ScriptPlugin::from_source("init_spin.luau", source, limited_config());
+    let scene: Scene = serde_json::from_str(
+        r#"{"version":1,"name":"watchdog_init","canvas":{"width":320,"height":240},"root_entities":[]}"#,
+    )
+    .expect("valid scene");
+    let mut app = GameApp::from_scene_with_plugin(scene, 7, &plugin).expect("build app");
+    app.step();
+    let err = app
+        .script_error()
+        .expect("on_init watchdog error must latch")
+        .to_owned();
+    assert!(err.contains("instruction limit"), "unexpected error: {err}");
+    assert!(app.last_tick_script_had_error());
+    assert!(app.last_tick_script_instructions() >= LIMIT);
+    app.step();
+    assert_eq!(app.script_error(), Some(err.as_str()));
+}
+
+#[test]
+fn deep_recursion_and_pressure_loops_unwind_cleanly_and_recover() {
+    let default_vm = ScriptVm::new(limited_config()).expect("default-mem vm");
+    let rec_err = default_vm
+        .eval_chunk(
+            "rec.luau",
+            "local function f(n) return f(n + 1) + 1 end return f(0)",
+        )
+        .expect_err("deep recursion must fail cleanly");
+    assert!(
+        matches!(
+            rec_err,
+            ScriptError::InstructionLimit | ScriptError::Runtime(_)
+        ),
+        "unexpected recursion error: {rec_err:?}"
+    );
+    let ok = default_vm
+        .eval_chunk("ok_after_rec.luau", "return 40 + 2")
+        .expect("vm must recover after deep recursion");
+    assert_eq!(ok.as_integer(), Some(42));
+
+    let vm = ScriptVm::new(ScriptConfig {
+        instruction_limit_per_tick: LIMIT,
+        memory_limit_bytes: 512 * 1024,
+        ..ScriptConfig::default()
+    })
+    .expect("vm");
+
+    // Tight compute + allocation loop under tight memory limit must terminate cleanly.
+    let pressure_err = vm
+        .eval_chunk(
+            "pressure.luau",
+            "local t = {} local s = string.rep('x', 128) for i = 1, 100000 do t[(i % 1024) + 1] = s .. tostring(i) end return #t",
+        )
+        .expect_err("allocation/compute loop must hit budget or memory limit");
+    assert!(
+        matches!(
+            pressure_err,
+            ScriptError::InstructionLimit | ScriptError::MemoryLimit
+        ),
+        "unexpected pressure error: {pressure_err:?}"
+    );
+    let ok_after = vm
+        .eval_chunk("ok_after_pressure.luau", "return 100")
+        .expect("vm must recover after pressure loop");
+    assert_eq!(ok_after.as_integer(), Some(100));
+}
+
+#[test]
+fn callback_budget_exhaustion_leaves_app_and_vm_recoverable() {
+    let source = r#"--!strict
+local M = {}
+function M.on_init(state) state.ok = 0 end
+function M.on_ui(state, _w, _k, _name)
+    local acc = 0
+    while true do
+        acc += mp.sin(acc + 0.1)
+    end
+end
+function M.on_tick(state, _dt)
+    state.ok = (state.ok or 0) + mp.cos(0.5)
+end
+return M
+"#;
+    let plugin = ScriptPlugin::from_source("ui_spin.luau", source, limited_config());
+    let scene: Scene = serde_json::from_str(
+        r#"{"version":1,"name":"watchdog_cb","canvas":{"width":320,"height":240},"root_entities":[],"ui":{"root":{"type":"button","name":"go","label":"Go"}}}"#,
+    )
+    .expect("valid scene");
+    let mut app = GameApp::from_scene_with_plugin(scene, 11, &plugin).expect("build app");
+    app.step();
+    assert!(app.script_error().is_none());
+    assert!(app.click_ui_widget("go"));
+    app.step();
+    let err = app
+        .script_error()
+        .expect("on_ui watchdog error must latch")
+        .to_owned();
+    assert!(err.contains("instruction limit"), "unexpected error: {err}");
+    assert!(app.last_tick_script_had_error());
+    assert!(app.last_tick_script_instructions() >= LIMIT);
+
+    // Next tick runs normally without corrupting host state.
+    app.step();
+    assert!(!app.last_tick_script_had_error());
+}

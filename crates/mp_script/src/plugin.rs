@@ -313,8 +313,10 @@ impl RuntimeHook for ScriptRuntimeHook {
             let res = with_app_scope(app, || {
                 self.vm.call::<_, ()>(&on_init, &self.state, &self.name)
             });
+            self.last_tick_instructions = self.vm.last_instructions();
             if let Err(err) = res {
                 self.init_failed = true;
+                self.last_tick_had_error = true;
                 self.last_error = Some(err.to_string());
                 return;
             }

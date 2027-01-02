@@ -66,6 +66,11 @@ unsafe extern "C-unwind" fn interrupt(state: *mut ffi::lua_State, gc: c_int) {
     if gc >= 0 {
         return;
     }
+    // Guard stack capacity before pushing so deep recursion cannot trigger a
+    // Luau `L->top < L->stack_last` assertion abort.
+    if unsafe { ffi::lua_checkstack(state, 2) } == 0 {
+        return;
+    }
     let top = unsafe { ffi::lua_gettop(state) };
     unsafe {
         ffi::lua_pushlightuserdata(state, key_ptr(&WATCHDOG_PTR_KEY));

@@ -7,7 +7,7 @@ use mlua::{Lua, Table, ffi};
 
 use super::args::scoped;
 use super::stack::Stack;
-use super::stack_err::format_error;
+use super::stack_err::{format_error, raise_cstring_error};
 
 pub(super) fn bind_script_api(lua: &Lua, mp: &Table) -> mlua::Result<()> {
     super::stack::bind_script_ops(lua, mp)?;
@@ -86,13 +86,8 @@ unsafe extern "C-unwind" fn keys_just_pressed(state: *mut ffi::lua_State) -> c_i
             1
         }
         Err(error) => {
-            let bytes = error.as_bytes();
-            // SAFETY: copy message and drop `error` before calling `lua_error`.
-            unsafe {
-                ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
-            }
-            drop(error);
-            unsafe { ffi::lua_error(state) }
+            // SAFETY: copy message into a stack buffer and drop `error` before raising.
+            unsafe { raise_cstring_error(state, error) }
         }
     }
 }
@@ -136,11 +131,6 @@ unsafe extern "C-unwind" fn ui_get_text(state: *mut ffi::lua_State) -> c_int {
         }
         Err(error) => error,
     };
-    let bytes = error.as_bytes();
-    // SAFETY: copy message and drop `error` before calling `lua_error`.
-    unsafe {
-        ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
-    }
-    drop(error);
-    unsafe { ffi::lua_error(state) }
+    // SAFETY: copy message into a stack buffer and drop `error` before raising.
+    unsafe { raise_cstring_error(state, error) }
 }

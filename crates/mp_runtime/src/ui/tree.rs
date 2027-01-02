@@ -182,7 +182,7 @@ impl UiTree {
         // A modal owns the touch surface: everything below its layer is
         // unreachable, so backdrop taps are reported as handled by
         // `apply_touch` instead of clicking a button behind the scrim.
-        if self.widgets.modal().is_some() {
+        if self.active_modal_entry().is_some() {
             self.hit.retain_layer(1);
         }
     }
@@ -209,9 +209,16 @@ impl UiTree {
         dismissed
     }
 
-    /// True while a modal covers the scene.
+    /// Top open modal entry when it is also visible (not hidden via `set_visible`).
+    pub(super) fn active_modal_entry(&self) -> Option<super::overlays::ModalEntry> {
+        self.widgets
+            .modal_entry()
+            .filter(|entry| !self.node_hidden(entry.node_start))
+    }
+
+    /// True while a visible modal covers the scene.
     pub fn has_open_modal(&self) -> bool {
-        self.widgets.modal().is_some()
+        self.active_modal_entry().is_some()
     }
 
     /// Advance scroll inertia. Applies the same dirty-rebuild as touches.

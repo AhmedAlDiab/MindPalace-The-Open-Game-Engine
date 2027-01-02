@@ -270,14 +270,9 @@ unsafe fn invoke(state: *mut ffi::lua_State, op: Op) -> c_int {
         Ok(Err(err)) => super::stack_err::format_error(verb, &err),
         Err(_) => c"bridge host panic".to_owned(),
     };
-    // SAFETY: copy the message into Luau and drop `error` before raising so no
-    // Rust heap allocation, string reference, or host borrow crosses `lua_error`.
-    let bytes = error.as_bytes();
-    unsafe {
-        ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
-    }
-    drop(error);
-    unsafe { ffi::lua_error(state) }
+    // SAFETY: copy message into a stack buffer and drop `error` before calling
+    // `lua_pushlstring` / `lua_error` so no `Drop` value stays live across FFI.
+    unsafe { super::stack_err::raise_cstring_error(state, error) }
 }
 
 macro_rules! bind {
@@ -406,13 +401,8 @@ unsafe extern "C-unwind" fn storage_get(state: *mut ffi::lua_State) -> c_int {
         }
         Err(error) => error,
     };
-    // SAFETY: copy message and drop `error` before transferring control to Lua.
-    let bytes = error.as_bytes();
-    unsafe {
-        ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
-    }
-    drop(error);
-    unsafe { ffi::lua_error(state) }
+    // SAFETY: copy message into a stack buffer and drop `error` before raising.
+    unsafe { super::stack_err::raise_cstring_error(state, error) }
 }
 
 pub(super) fn bind_script_ops(lua: &Lua, mp: &Table) -> mlua::Result<()> {
@@ -488,13 +478,8 @@ unsafe extern "C-unwind" fn keys_pressed(state: *mut ffi::lua_State) -> c_int {
             1
         }
         Err(error) => {
-            let bytes = error.as_bytes();
-            // SAFETY: copy message and drop `error` before calling `lua_error`.
-            unsafe {
-                ffi::lua_pushlstring(state, bytes.as_ptr().cast(), bytes.len());
-            }
-            drop(error);
-            unsafe { ffi::lua_error(state) }
+            // SAFETY: copy message into a stack buffer and drop `error` before raising.
+            unsafe { super::stack_err::raise_cstring_error(state, error) }
         }
     }
 }

@@ -44,6 +44,26 @@ pub(super) fn format_error(verb: &str, err: &mlua::Error) -> CString {
     CString::new(clean).unwrap_or_else(|_| c"MP_SCRIPT_BRIDGE_ERROR".to_owned())
 }
 
+/// Copy `error` to a plain stack buffer, drop the `CString`, and raise via `lua_error`.
+///
+/// Ensures no Rust `Drop` value stays live across `lua_pushlstring` (which can throw on OOM)
+/// or `lua_error`.
+///
+/// # Safety
+/// `state` must be the active Luau state for the current C callback invocation.
+pub(super) unsafe fn raise_cstring_error(state: *mut mlua::ffi::lua_State, error: CString) -> ! {
+    let mut buf = [0u8; 256];
+    let raw = error.as_bytes();
+    let len = raw.len().min(buf.len());
+    buf[..len].copy_from_slice(&raw[..len]);
+    drop(error);
+    // SAFETY: `buf` is a plain `Copy` stack array; no `Drop` locals remain live.
+    unsafe {
+        mlua::ffi::lua_pushlstring(state, buf.as_ptr().cast(), len);
+        mlua::ffi::lua_error(state);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

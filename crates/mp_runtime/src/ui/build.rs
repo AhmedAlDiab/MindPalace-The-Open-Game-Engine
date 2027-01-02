@@ -178,7 +178,7 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                 .with_inset([0.0; 4])
                 .with_align(Align::Center)
                 .with_justify(Justify::Center);
-            UINode::with_children(style, children)
+            UINode::with_children(style, children).with_overlay(true)
         }
         WidgetDef::ProgressBar(def) => {
             if let Some(widget) = push_named(widgets, WidgetKind::ProgressBar, index, name)
@@ -244,7 +244,10 @@ pub(super) fn build(def: &WidgetDef, cursor: &mut u16, widgets: &mut WidgetSet) 
                     .iter()
                     .map(|child| {
                         let mut node = build(child, cursor, widgets);
-                        if node.style.width.is_none() && node.style.flex_grow == 0.0 {
+                        if !node.overlay
+                            && node.style.width.is_none()
+                            && node.style.flex_grow == 0.0
+                        {
                             node.style.flex_grow = 1.0;
                         }
                         node

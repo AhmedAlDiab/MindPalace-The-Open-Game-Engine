@@ -70,3 +70,60 @@ fn rejects_malformed_expect_text() {
     assert!(TextAssertion::parse("no_equals").is_err());
     assert!(TextAssertion::parse("=value").is_err());
 }
+
+#[test]
+fn prefers_live_ui_mutations_and_ignores_non_label_panels() {
+    let mut scene: Scene = serde_json::from_str(
+        r#"{
+            "version": 1,
+            "name": "live_ui_text",
+            "canvas": { "width": 320, "height": 240 },
+            "root_entities": [
+                {
+                    "id": 1,
+                    "name": "panel_hdr",
+                    "components": {
+                        "TextMsdf": { "font": "font.msdf.json", "text": "ENTITY_TEXT" }
+                    }
+                }
+            ],
+            "ui": {
+                "root": {
+                    "type": "stack",
+                    "name": "panel_hdr",
+                    "fill": [0.1, 0.1, 0.1, 1.0],
+                    "children": [
+                        { "type": "button", "name": "cta", "label": "PLAY" },
+                        { "type": "text", "name": "status", "text": "IDLE" }
+                    ]
+                }
+            }
+        }"#,
+    )
+    .expect("scene");
+    let _ = &mut scene;
+    let mut app = GameApp::from_scene(scene, 1).expect("app");
+    let mut ui = None;
+    app.present_headless_ui(&mut ui);
+
+    // Non-label filled Panel must not shadow TextMsdf with the same name.
+    assert_eq!(
+        lookup_text(&app, ui.as_ref(), "panel_hdr").as_deref(),
+        Some("ENTITY_TEXT")
+    );
+    // Live mutations win immediately even before re-presenting, and also after clearing to "".
+    assert!(app.ui_set_label("cta", "RETRY"));
+    assert_eq!(
+        lookup_text(&app, ui.as_ref(), "cta").as_deref(),
+        Some("RETRY")
+    );
+    assert_eq!(lookup_text(&app, None, "cta").as_deref(), Some("RETRY"));
+    assert!(app.ui_set_label("status", ""));
+    app.present_headless_ui(&mut ui);
+    assert_eq!(
+        lookup_text(&app, ui.as_ref(), "status").as_deref(),
+        Some("")
+    );
+    // When ui is None, authored UI fallback still works.
+    assert_eq!(lookup_text(&app, None, "status").as_deref(), Some("IDLE"));
+}

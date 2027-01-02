@@ -1,7 +1,7 @@
 //! Repeatable `--expect-text <TARGET=EXPECTED>` assertion helper for `mp snap`.
 
 use mp_runtime::GameApp;
-use mp_runtime::ui::UiTree;
+use mp_runtime::ui::{UiTree, UiValue, WidgetKind};
 use mp_schema::TextMsdf;
 use serde_json::{Value, json};
 
@@ -62,19 +62,36 @@ pub(crate) fn evaluate_all(
     Ok(assertions.len())
 }
 
-/// Look up text by entity name/id (`TextMsdf`) or UI widget/text node name.
+/// Look up text by live/pending UI label, UI text node, authored UI fallback, or `TextMsdf` entity.
 pub(crate) fn lookup_text(app: &GameApp, ui: Option<&UiTree>, target: &str) -> Option<String> {
+    if let Some(label) = app.ui_mutations().entries().iter().find_map(|entry| {
+        if entry.name.as_str() == target
+            && let UiValue::Label(label) = &entry.value
+        {
+            Some(label.as_str().to_owned())
+        } else {
+            None
+        }
+    }) {
+        return Some(label);
+    }
     if let Some(tree) = ui {
         if let Some(w_id) = tree.widget_by_name(target)
             && let Some(slot) = tree.widgets().slot(w_id)
+            && matches!(
+                slot.kind,
+                WidgetKind::Button | WidgetKind::Toggle | WidgetKind::Badge
+            )
         {
             return Some(slot.label.as_str().to_owned());
         }
         if let Some(node_id) = tree.node_by_name(target)
-            && let Some(text) = tree.widgets().text_for_node(node_id)
+            && let Some(slot) = tree.widgets().texts().iter().find(|s| s.node == node_id)
         {
-            return Some(text.to_owned());
+            return Some(slot.text.as_str().to_owned());
         }
+    } else if let Some(text) = app.ui_get_text(target) {
+        return Some(text.to_owned());
     }
     let snap = app.snapshot();
     for entity in &snap.entities {

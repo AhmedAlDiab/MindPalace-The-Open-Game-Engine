@@ -4221,14 +4221,16 @@ fn cmd_snap(
     let source: Arc<dyn mp_platform::AssetSource> = Arc::new(FsAssetSource::new(
         mp_platform::assets::project_root(scene_path),
     ));
-    let script_plugin = if run_init && settings.features.scripting {
-        let entry = mp_platform::assets::project_root(scene_path).join("scripts/main.luau");
+    let script_plugin = if (run_init || tick > 0) && settings.features.scripting {
+        let root = mp_platform::assets::project_root(scene_path);
+        let scripts_dir = root.join("scripts");
+        let entry = scripts_dir.join("main.luau");
         std::fs::read_to_string(&entry).ok().map(|src| {
-            mp_script::ScriptPlugin::from_source(
-                "scripts/main.luau",
-                &src,
-                mp_script::ScriptConfig::default(),
-            )
+            let mut cfg = mp_script::ScriptConfig::default();
+            if scripts_dir.is_dir() {
+                cfg.root_dir = Some(scripts_dir);
+            }
+            mp_script::ScriptPlugin::from_source("scripts/main.luau", &src, cfg)
         })
     } else {
         None

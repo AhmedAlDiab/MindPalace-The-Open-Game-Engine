@@ -31,7 +31,7 @@ impl UiTree {
                 );
                 self.captures[index] = None;
             } else {
-                if let Some(entry) = self.widgets.modal_entry()
+                if let Some(entry) = self.active_modal_entry()
                     && !(entry.node_start..entry.node_end).contains(&capture.target.node)
                 {
                     self.widgets.touch(
@@ -102,12 +102,12 @@ impl UiTree {
             return true;
         }
         let Some(target) = self.hit.hit_target(point) else {
-            return self.widgets.modal().is_some();
+            return self.active_modal_entry().is_some();
         };
         if event.phase != TouchPhase::Down {
-            return self.widgets.modal().is_some();
+            return self.active_modal_entry().is_some();
         }
-        if let Some(entry) = self.widgets.modal_entry()
+        if let Some(entry) = self.active_modal_entry()
             && !(entry.node_start..entry.node_end).contains(&target.node)
         {
             return true;

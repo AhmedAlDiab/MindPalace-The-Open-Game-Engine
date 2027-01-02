@@ -367,7 +367,7 @@ impl WidgetSet {
 
     pub(super) fn set_disabled_range(&mut self, start: u16, end: u16, disabled: bool) -> bool {
         let mut matched = false;
-        for slot in &mut self.slots[..self.len] {
+        for (idx, slot) in self.slots[..self.len].iter_mut().enumerate() {
             if slot.node >= start
                 && slot.node < end
                 && matches!(
@@ -383,6 +383,14 @@ impl WidgetSet {
                 )
             {
                 slot.disabled = disabled;
+                if disabled {
+                    slot.button.pressed = false;
+                    slot.scroll.dragging = false;
+                    slot.scroll.velocity = 0.0;
+                    if self.drag == Some(idx as u16) {
+                        self.drag = None;
+                    }
+                }
                 matched = true;
             }
         }
