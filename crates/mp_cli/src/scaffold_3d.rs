@@ -182,7 +182,7 @@ fn template_3d_crates_io_mode_emits_versioned_manifests_and_wasm_entry() {
     let root = std::env::temp_dir().join(format!("mp-3d-cio-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     crate::project::scaffold(&root, "demo-3d").unwrap();
-    write_3d_project_with_mode(&root, "demo-3d", EngineDepMode::CratesIo("0.21.0")).unwrap();
+    write_3d_project_with_mode(&root, "demo-3d", EngineDepMode::CratesIo("0.22.0")).unwrap();
     assert!(!root.join("rust-toolchain.toml").exists());
     assert!(root.join(".cargo/config.toml").is_file());
     for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
@@ -192,7 +192,7 @@ fn template_3d_crates_io_mode_emits_versioned_manifests_and_wasm_entry() {
         assert_eq!(parsed["package"]["rust-version"].as_str(), Some("1.96.0"));
     }
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.21.0""#));
+    assert!(cargo.contains(r#"package = "mindpalace-web", version = "0.22.0""#));
     assert!(cargo.contains(r#"wasm-bindgen = "=0.2.130""#));
     let lib = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
     assert!(lib.contains("#[wasm_bindgen::prelude::wasm_bindgen(start)]"));
@@ -210,7 +210,7 @@ fn template_3d_escapes_special_chars_in_scene_name() {
     let _ = std::fs::remove_dir_all(&root);
     let special = "demo \"3d\"\\game";
     crate::project::scaffold(&root, "demo-3d").unwrap();
-    write_3d_project_with_mode(&root, special, EngineDepMode::CratesIo("0.21.0")).unwrap();
+    write_3d_project_with_mode(&root, special, EngineDepMode::CratesIo("0.22.0")).unwrap();
     let scene_text = std::fs::read_to_string(root.join(DEFAULT_SCENE)).unwrap();
     let scene = mp_schema::validate_scene("main.scene.json", &scene_text)
         .expect("escaped 3d scene JSON must validate");

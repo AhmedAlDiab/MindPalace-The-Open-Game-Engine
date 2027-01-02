@@ -22,7 +22,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 name = "mp_runtime"
 
 [dependencies]
-mp_audio = { package = "mindpalace-audio", version = "0.21.0", path = "../mp_audio", default-features = false }
+mp_audio = { package = "mindpalace-audio", version = "0.22.0", path = "../mp_audio", default-features = false }
 mp_core.workspace = true
 mp_ecs.workspace = true
 mp_platform.workspace = true

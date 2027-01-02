@@ -221,7 +221,7 @@ fn progress_line_filter_surfaces_real_alsa_and_error_diagnostics() {
    Downloading crates ...
   Downloaded alsa-sys v0.3.1
    Compiling alsa-sys v0.3.1
-    Checking mindpalace-audio v0.21.0
+    Checking mindpalace-audio v0.22.0
 error: failed to run custom build command for `alsa-sys v0.3.1`
 pkg-config has not been configured to support cross-compilation.
 ";

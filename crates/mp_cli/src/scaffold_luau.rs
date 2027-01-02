@@ -157,7 +157,7 @@ fn luau_crates_io_mode_emits_valid_versioned_manifests_and_wasm_entry() {
     let root = std::env::temp_dir().join(format!("mp-luau-cio-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     crate::project::scaffold(&root, "luau-cio").unwrap();
-    write_luau_project_with_mode(&root, "luau-cio", EngineDepMode::CratesIo("0.21.0")).unwrap();
+    write_luau_project_with_mode(&root, "luau-cio", EngineDepMode::CratesIo("0.22.0")).unwrap();
     assert!(!root.join("rust-toolchain.toml").exists());
     assert!(root.join(".cargo/config.toml").is_file());
     for rel in ["Cargo.toml", "core/Cargo.toml", "host/Cargo.toml"] {
@@ -169,7 +169,7 @@ fn luau_crates_io_mode_emits_valid_versioned_manifests_and_wasm_entry() {
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
     assert!(
         cargo.contains(
-            r#"package = "mindpalace-web", version = "0.21.0", features = ["scripting"]"#
+            r#"package = "mindpalace-web", version = "0.22.0", features = ["scripting"]"#
         )
     );
     assert!(cargo.contains(r#"wasm-bindgen = "=0.2.130""#));

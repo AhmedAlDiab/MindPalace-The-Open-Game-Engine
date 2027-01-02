@@ -642,7 +642,7 @@ mod tests {
         crate::scaffold::write_rust_project_with_mode(
             &rust_dir,
             "rust-demo",
-            crate::scaffold::EngineDepMode::CratesIo("0.21.0"),
+            crate::scaffold::EngineDepMode::CratesIo("0.22.0"),
         )
         .unwrap();
         let manifest_path = rust_dir.join("mindpalace.toml");
@@ -664,7 +664,7 @@ mod tests {
         crate::scaffold_luau::write_luau_project_with_mode(
             &luau_dir,
             "luau-demo",
-            crate::scaffold::EngineDepMode::CratesIo("0.21.0"),
+            crate::scaffold::EngineDepMode::CratesIo("0.22.0"),
         )
         .unwrap();
         let luau_manifest = Manifest::load(&luau_dir).unwrap();

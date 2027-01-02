@@ -8,7 +8,7 @@ Part of [MindPalace — The Open Game Engine](https://github.com/AhmedAlDiab/Min
 
 ```toml
 [dependencies]
-mindpalace-runner = { version = "0.21.0", features = ["scripting"] }
+mindpalace-runner = { version = "0.22.0", features = ["scripting"] }
 ```
 
 Rust crate import: `use mp_runner::*;`
